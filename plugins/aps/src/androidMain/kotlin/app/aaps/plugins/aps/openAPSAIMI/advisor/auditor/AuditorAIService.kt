@@ -508,12 +508,26 @@ class AuditorAIService @Inject constructor(
         return AuditorVerdict.fromJSON(verdictJson)
     }
 
+    fun getDefaultModels(provider: Provider): List<String> {
+        return when (provider) {
+            Provider.GEMINI_38_FLASH, Provider.GEMINI_31_PRO -> listOf("gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro")
+            Provider.OPENAI -> listOf("gpt-6.1-sol", "gpt-6.1-terra", "gpt-5.5-turbo")
+            Provider.DEEPSEEK -> listOf("deepseek-v4-pro", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash")
+            Provider.CLAUDE -> listOf("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-4-6", "claude-haiku-5-5")
+            Provider.GLM -> listOf("glm-5.3", "glm-5.3-flash", "glm-4.7-flash")
+            Provider.GROK -> listOf("grok-4.7", "grok-4.6", "grok-4.3", "grok-4.20")
+            Provider.OPENROUTER -> listOf("anthropic/claude-sonnet-4-6", "google/gemini-3.8-flash", "deepseek/deepseek-v4-pro")
+            Provider.GROQ -> listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+            Provider.CUSTOM -> listOf("custom-model")
+        }
+    }
+
     suspend fun fetchAvailableModels(provider: Provider): List<String> = withContext(Dispatchers.IO) {
         val apiKey = getApiKey(provider)
 
         when (provider) {
             Provider.GEMINI_38_FLASH, Provider.GEMINI_31_PRO -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
                 val urlStr = "https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey"
                 try {
                     val url = URL(urlStr)
@@ -546,11 +560,11 @@ class AuditorAIService @Inject constructor(
                 } catch (e: Exception) {
                     android.util.Log.e("AuditorAIService", "Error fetching Gemini models: ${e.message}", e)
                 }
-                return@withContext listOf("gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro")
+                return@withContext getDefaultModels(provider)
             }
 
             Provider.CLAUDE -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
                 val urlStr = "https://api.anthropic.com/v1/models"
                 try {
                     val url = URL(urlStr)
@@ -579,36 +593,36 @@ class AuditorAIService @Inject constructor(
                 } catch (e: Exception) {
                     android.util.Log.e("AuditorAIService", "Error fetching Claude models: ${e.message}", e)
                 }
-                return@withContext listOf("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-4-6", "claude-haiku-5-5")
+                return@withContext getDefaultModels(provider)
             }
 
             Provider.DEEPSEEK -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
-                return@withContext fetchOpenAiCompatibleModels("https://api.deepseek.com/models", apiKey, listOf("deepseek-v4-pro", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"))
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
+                return@withContext fetchOpenAiCompatibleModels("https://api.deepseek.com/models", apiKey, getDefaultModels(provider))
             }
 
             Provider.OPENAI -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
-                return@withContext fetchOpenAiCompatibleModels("https://api.openai.com/v1/models", apiKey, listOf("gpt-6.1-sol", "gpt-6.1-terra", "gpt-5.5-turbo"))
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
+                return@withContext fetchOpenAiCompatibleModels("https://api.openai.com/v1/models", apiKey, getDefaultModels(provider))
             }
 
             Provider.GLM -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
-                return@withContext fetchOpenAiCompatibleModels("https://open.bigmodel.cn/api/paas/v4/models", apiKey, listOf("glm-5.3", "glm-5.3-flash", "glm-4.7-flash"))
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
+                return@withContext fetchOpenAiCompatibleModels("https://open.bigmodel.cn/api/paas/v4/models", apiKey, getDefaultModels(provider))
             }
 
             Provider.GROK -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
-                return@withContext fetchOpenAiCompatibleModels("https://api.x.ai/v1/models", apiKey, listOf("grok-4.7", "grok-4.6", "grok-4.3", "grok-4.20"))
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
+                return@withContext fetchOpenAiCompatibleModels("https://api.x.ai/v1/models", apiKey, getDefaultModels(provider))
             }
 
             Provider.OPENROUTER -> {
-                return@withContext fetchOpenAiCompatibleModels("https://openrouter.ai/api/v1/models", apiKey, listOf("anthropic/claude-sonnet-4-6", "google/gemini-3.8-flash", "deepseek/deepseek-v4-pro"))
+                return@withContext fetchOpenAiCompatibleModels("https://openrouter.ai/api/v1/models", apiKey, getDefaultModels(provider))
             }
 
             Provider.GROQ -> {
-                if (apiKey.isBlank()) return@withContext emptyList()
-                return@withContext fetchOpenAiCompatibleModels("https://api.groq.com/openai/v1/models", apiKey, listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant"))
+                if (apiKey.isBlank()) return@withContext getDefaultModels(provider)
+                return@withContext fetchOpenAiCompatibleModels("https://api.groq.com/openai/v1/models", apiKey, getDefaultModels(provider))
             }
 
             Provider.CUSTOM -> {

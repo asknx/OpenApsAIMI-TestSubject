@@ -36,7 +36,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
         oApsxdriponeminuteFlow.value = true
         whenever(preferences.observe(BooleanKey.OApsxdriponeminute)).thenReturn(oApsxdriponeminuteFlow)
         whenever(preferences.get(BooleanKey.OApsxdriponeminute)).thenAnswer { oApsxdriponeminuteFlow.value }
-        xdripSourcePlugin = XdripSourcePlugin(rh, aapsLogger, preferences, config, notificationManager, persistenceLayer, context, dateUtil)
+        xdripSourcePlugin = XdripSourcePlugin(rh, aapsLogger, preferences, config, notificationManager, persistenceLayer, context, dateUtil, rxBus)
     }
 
     @Test

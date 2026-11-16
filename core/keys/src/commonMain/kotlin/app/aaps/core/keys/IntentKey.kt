@@ -39,6 +39,14 @@ enum class IntentKey(
             it.preferences.get(StringKey.AimiAdvisorProvider) == "CUSTOM"
         }
     ),
+    AimiSelectModel(
+        key = "AimiSelectModel",
+        title = TextRef.Literal("Модель AI"),
+        summary = TextRef.Literal("Выбрать модель из каталога"),
+        visibility = app.aaps.core.keys.interfaces.ElementVisibility {
+            it.preferences.get(StringKey.AimiAdvisorProvider) != "CUSTOM"
+        }
+    ),
     AimiGoogleLogin("AimiGoogleLogin", title = TextRef.Literal("Войти через Google (Gemini)"), summary = TextRef.Literal("Авторизация через OAuth аккаунт")),
     AimiGoogleLogout("AimiGoogleLogout", title = TextRef.Literal("Выйти из Google (Gemini)"), summary = TextRef.Literal("Сбросить авторизационный токен")),
     AimiLogExport("AimiLogExport", title = TextRef.Literal("Экспорт диагностических логов AIMI"), summary = TextRef.Literal("Сохранить логи в /Documents/AAPS/logs/")),

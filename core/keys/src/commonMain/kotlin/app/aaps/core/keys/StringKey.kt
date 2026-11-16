@@ -354,7 +354,7 @@ enum class StringKey(
         title = TextRef.Literal("Модель AI"),
         summary = TextRef.Literal("Активная модель нейросети"),
         preferenceType = PreferenceType.TEXT_FIELD,
-        visibility = ElementVisibility { true }
+        visibility = ElementVisibility { false }
     ),
     AimiAdvisorModelGemini(
         key = "aimi_advisor_model_gemini",

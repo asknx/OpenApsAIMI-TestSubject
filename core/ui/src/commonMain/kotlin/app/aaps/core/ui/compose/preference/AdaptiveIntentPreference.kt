@@ -11,10 +11,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
+import app.aaps.core.keys.IntentKey
+import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.interfaces.IntentPreferenceKey
 import app.aaps.core.keys.interfaces.TextRef
 import app.aaps.core.keys.interfaces.VisibilityContext
 import app.aaps.core.ui.compose.ComposeScreenContent
+import app.aaps.core.ui.compose.LocalPreferences
 import app.aaps.core.ui.compose.dialogs.OkCancelDialog
 import app.aaps.core.ui.compose.stringResource
 
@@ -35,6 +38,25 @@ fun AdaptiveIntentPreferenceItem(
 ) {
     val effectiveTitle = title ?: intentKey.title
     val effectiveSummary = summary ?: intentKey.summary
+
+    val dynamicSummary = if (intentKey == IntentKey.AimiSelectModel) {
+        val prefs = LocalPreferences.current
+        val providerStr = prefs.get(StringKey.AimiAdvisorProvider)
+        val currentKey = when (providerStr) {
+            "OPENAI" -> StringKey.AimiAdvisorModelOpenAI
+            "DEEPSEEK" -> StringKey.AimiAdvisorModelDeepSeek
+            "CLAUDE" -> StringKey.AimiAdvisorModelClaude
+            "GLM" -> StringKey.AimiAdvisorModelGlm
+            "GROK" -> StringKey.AimiAdvisorModelGrok
+            "OPENROUTER" -> StringKey.AimiAdvisorModelOpenRouter
+            "GROQ" -> StringKey.AimiAdvisorModelGroq
+            else -> StringKey.AimiAdvisorModelGemini
+        }
+        val modelState = rememberPreferenceStringState(currentKey)
+        TextRef.Literal(modelState.value.ifBlank { currentKey.defaultValue })
+    } else {
+        effectiveSummary
+    }
 
     val visibility = calculateIntentPreferenceVisibility(
         intentKey = intentKey,
@@ -67,7 +89,7 @@ fun AdaptiveIntentPreferenceItem(
 
     Preference(
         title = { Text(stringResource(effectiveTitle)) },
-        summary = effectiveSummary?.let { { Text(stringResource(it)) } },
+        summary = dynamicSummary?.let { { Text(stringResource(it)) } },
         enabled = visibility.enabled,
         onClick = if (visibility.enabled) effectiveOnClick else null
     )

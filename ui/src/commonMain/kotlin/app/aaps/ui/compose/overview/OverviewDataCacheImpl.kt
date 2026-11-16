@@ -79,6 +79,7 @@ import app.aaps.core.interfaces.resources.TextResolver
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventBucketedDataCreated
 import app.aaps.core.interfaces.rx.events.EventLoopUpdateGui
+import app.aaps.core.interfaces.rx.events.EventNewBG
 import app.aaps.core.interfaces.rx.events.EventNewOpenLoopNotification
 import app.aaps.core.interfaces.rx.events.EventNsClientStatusUpdated
 import app.aaps.core.interfaces.ui.UiRestart
@@ -389,6 +390,14 @@ class OverviewDataCacheImpl(
             scope.launch {
                 rxBus.toFlow(EventBucketedDataCreated::class).collect {
                     aapsLogger.debug(LTag.UI, "Bucketed data created, refreshing BgInfo for trend arrow")
+                    updateBgInfoFromDatabase()
+                }
+            }
+
+            // Immediately refresh BgInfo when EventNewBG is dispatched
+            scope.launch {
+                rxBus.toFlow(EventNewBG::class).collect {
+                    aapsLogger.debug(LTag.UI, "EventNewBG received, refreshing BgInfo immediately")
                     updateBgInfoFromDatabase()
                 }
             }

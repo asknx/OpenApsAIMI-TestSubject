@@ -34,6 +34,7 @@ AimiGoogleLogin|IntentKey|false
 AimiGoogleLogout|IntentKey|false
 AimiLogExport|IntentKey|false
 AimiModeSettings|IntentKey|false
+AimiSelectModel|IntentKey|false
 CARELEVO_BUZZER_REMINDER|CarelevoBooleanPreferenceKey|true
 CARELEVO_LOW_INSULIN_EXPIRATION_REMINDER_HOURS|CarelevoIntPreferenceKey|true
 CARELEVO_PATCH_EXPIRATION_REMINDER_HOURS|CarelevoIntPreferenceKey|true

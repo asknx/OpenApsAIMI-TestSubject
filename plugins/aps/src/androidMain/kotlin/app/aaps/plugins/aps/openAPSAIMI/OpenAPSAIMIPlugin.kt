@@ -1150,7 +1150,12 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
                 title = TextRef.AndroidRes(R.string.aimi_prefs_ai_title),
                 items = listOf(
                     StringKey.AimiAdvisorProvider,
-                    StringKey.AimiAdvisorModel,
+                    IntentKey.AimiSelectModel.withClick {
+                        val intent = android.content.Intent(context, app.aaps.plugins.aps.openAPSAIMI.advisor.AimiModelPickerActivity::class.java).apply {
+                            flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        context.startActivity(intent)
+                    },
                     IntentKey.AimiFetchModels.withClick {
                         val intent = android.content.Intent(context, app.aaps.plugins.aps.openAPSAIMI.advisor.AimiModelPickerActivity::class.java).apply {
                             flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK

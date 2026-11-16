@@ -52,7 +52,7 @@ class AimiModelPickerActivity : MetroAppCompatActivity() {
         manualModelText.value = if (currentProvider == AuditorAIService.Provider.CUSTOM) {
             preferences.get(StringKey.AimiAdvisorModelCustomManual).trim()
         } else {
-            activeModel
+            ""
         }
 
         loadModels()
@@ -88,44 +88,46 @@ class AimiModelPickerActivity : MetroAppCompatActivity() {
                             .padding(padding)
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
-                        // Manual input section
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(
-                                    text = "Ручной ввод модели",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                OutlinedTextField(
-                                    value = manualModelText.value,
-                                    onValueChange = {
-                                        manualModelText.value = it
-                                        selectedModel.value = it.trim()
-                                    },
-                                    label = { Text("Имя модели") },
-                                    placeholder = { Text("например: llama-3.3-70b-instruct") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Button(
-                                    onClick = { applyModel(manualModelText.value.trim()) },
-                                    enabled = manualModelText.value.isNotBlank(),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Установить ручную модель")
+                        // Manual input section (ONLY for CUSTOM provider)
+                        if (currentProvider == AuditorAIService.Provider.CUSTOM) {
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "Ручной ввод модели",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    OutlinedTextField(
+                                        value = manualModelText.value,
+                                        onValueChange = {
+                                            manualModelText.value = it
+                                            selectedModel.value = it.trim()
+                                        },
+                                        label = { Text("Имя модели") },
+                                        placeholder = { Text("например: llama-3.3-70b-instruct") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Button(
+                                        onClick = { applyModel(manualModelText.value.trim()) },
+                                        enabled = manualModelText.value.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Установить ручную модель")
+                                    }
                                 }
                             }
-                        }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
 
                         // Search and list section
                         OutlinedTextField(
@@ -249,10 +251,11 @@ class AimiModelPickerActivity : MetroAppCompatActivity() {
                 } else if (currentProvider != AuditorAIService.Provider.OPENROUTER) {
                     val key = auditorAIService.getApiKey(currentProvider)
                     if (key.isBlank()) {
+                        val fallback = auditorAIService.getDefaultModels(currentProvider)
                         withContext(Dispatchers.Main) {
                             isLoading.value = false
-                            statusMessage.value = "Укажите API ключ ${currentProvider.displayName} в настройках"
-                            Toast.makeText(this@AimiModelPickerActivity, "Укажите API ключ в настройках", Toast.LENGTH_LONG).show()
+                            modelsList.value = fallback
+                            statusMessage.value = "Укажите API ключ ${currentProvider.displayName} для онлайн-каталога. Показаны стандартные модели."
                         }
                         return@launch
                     }
@@ -265,13 +268,21 @@ class AimiModelPickerActivity : MetroAppCompatActivity() {
                         modelsList.value = fetched
                         statusMessage.value = "Получено моделей онлайн: ${fetched.size}"
                     } else {
-                        statusMessage.value = "Сервер не вернул моделей. Вы можете ввести имя вручную."
+                        val fallback = auditorAIService.getDefaultModels(currentProvider)
+                        modelsList.value = fallback
+                        statusMessage.value = if (currentProvider == AuditorAIService.Provider.CUSTOM) {
+                            "Сервер не вернул моделей. Вы можете ввести имя вручную."
+                        } else {
+                            "Сервер не вернул моделей. Показаны стандартные модели."
+                        }
                     }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     isLoading.value = false
-                    statusMessage.value = "Ошибка подключения: ${e.message}"
+                    val fallback = auditorAIService.getDefaultModels(currentProvider)
+                    modelsList.value = fallback
+                    statusMessage.value = "Ошибка подключения: ${e.message}. Показаны стандартные модели."
                 }
             }
         }

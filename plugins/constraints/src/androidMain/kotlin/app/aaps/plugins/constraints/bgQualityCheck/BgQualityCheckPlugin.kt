@@ -4,6 +4,7 @@ import app.aaps.core.data.model.needsFlatBgCheck
 import app.aaps.core.data.plugin.PluginType
 import app.aaps.core.data.time.T
 import app.aaps.core.interfaces.bgQualityCheck.BgQualityCheck
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.interfaces.constraints.Constraint
 import app.aaps.core.interfaces.constraints.PluginConstraints
 import app.aaps.core.interfaces.iob.IobCobCalculator
@@ -18,6 +19,7 @@ import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.collectResilient
 import app.aaps.core.interfaces.rx.events.EventBucketedDataCreated
 import app.aaps.core.interfaces.utils.DateUtil
+import app.aaps.core.keys.BooleanKey
 import app.aaps.plugins.constraints.ConstraintsStrings
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesIntoMap
@@ -47,7 +49,8 @@ class BgQualityCheckPlugin(
     private val rxBus: RxBus,
     private val iobCobCalculator: IobCobCalculator,
     private val dateUtil: DateUtil,
-    notificationManager: NotificationManager
+    notificationManager: NotificationManager,
+    private val preferences: Preferences
 ) : PluginBase(
     PluginDescription()
         .mainType(PluginType.CONSTRAINTS)
@@ -86,7 +89,7 @@ class BgQualityCheckPlugin(
 
     // Fallback to LGS if BG values are doubled
     override suspend fun applyMaxIOBConstraints(maxIob: Constraint<Double>): Constraint<Double> =
-        if (state == BgQualityCheck.State.DOUBLED)
+        if (state == BgQualityCheck.State.DOUBLED && !preferences.get(BooleanKey.OApsxdriponeminute))
             maxIob.set(0.0, "Limiting max IOB to 0 U due to doubled values in BG Source", this)
         else
             maxIob
@@ -95,7 +98,7 @@ class BgQualityCheckPlugin(
     // The maxIOB clamp above still applies (e.g. in open loop); this additionally flips the
     // running mode to CLOSED_LOOP_LGS via LoopPlugin.runningModePreCheck() when in closed loop.
     override fun isLgsForced(value: Constraint<Boolean>): Constraint<Boolean> =
-        if (state == BgQualityCheck.State.DOUBLED)
+        if (state == BgQualityCheck.State.DOUBLED && !preferences.get(BooleanKey.OApsxdriponeminute))
             value.set(true, rh.gs(ConstraintsStrings.bg_doubled_lgs), this)
         else
             value
@@ -103,14 +106,19 @@ class BgQualityCheckPlugin(
     fun processBgData() {
         val readings = iobCobCalculator.ads.getBgReadingsDataTableCopy()
         val lastBg = iobCobCalculator.ads.lastBg()
+        val isOneMinute = preferences.get(BooleanKey.OApsxdriponeminute)
         for (i in readings.indices)
         // Deltas are calculated from last ~50 min. Detect RED state only on this interval
             if (i < min(readings.size - 2, 10))
                 if (abs(readings[i].timestamp - readings[i + 1].timestamp) <= T.secs(20).msecs()) {
-                    state = BgQualityCheck.State.DOUBLED
-                    aapsLogger.debug(LTag.CORE, "BG similar. Turning on red state.\n${readings[i]}\n${readings[i + 1]}")
-                    message = rh.gs(ConstraintsStrings.bg_too_close, dateUtil.dateAndTimeAndSecondsString(readings[i].timestamp), dateUtil.dateAndTimeAndSecondsString(readings[i + 1].timestamp))
-                    return
+                    if (isOneMinute) {
+                        aapsLogger.debug(LTag.CORE, "BG similar (${abs(readings[i].timestamp - readings[i + 1].timestamp)} ms), but 1-minute mode is enabled. Skipping DOUBLED state.")
+                    } else {
+                        state = BgQualityCheck.State.DOUBLED
+                        aapsLogger.debug(LTag.CORE, "BG similar. Turning on red state.\n${readings[i]}\n${readings[i + 1]}")
+                        message = rh.gs(ConstraintsStrings.bg_too_close, dateUtil.dateAndTimeAndSecondsString(readings[i].timestamp), dateUtil.dateAndTimeAndSecondsString(readings[i + 1].timestamp))
+                        return
+                    }
                 }
         if (lastBg?.sourceSensor?.needsFlatBgCheck() == true && isBgFlatForInterval(staleBgCheckPeriodMinutes, staleBgMaxDeltaMgdl) == true) {
             state = BgQualityCheck.State.FLAT

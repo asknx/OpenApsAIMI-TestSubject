@@ -17,6 +17,8 @@ import app.aaps.shared.tests.generatedTextResolver
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.BeforeEach
+import app.aaps.core.keys.BooleanKey
+import app.aaps.core.keys.interfaces.Preferences
 import org.junit.jupiter.api.Test
 import org.mockito.Mock
 import org.mockito.kotlin.whenever
@@ -27,6 +29,7 @@ class BgQualityCheckPluginTest : TestBase() {
     @Mock lateinit var iobCobCalculator: IobCobCalculator
     @Mock lateinit var dateUtil: DateUtil
     @Mock lateinit var autosensDataStore: AutosensDataStore
+    @Mock lateinit var preferences: Preferences
 
     private lateinit var plugin: BgQualityCheckPlugin
 
@@ -35,8 +38,9 @@ class BgQualityCheckPluginTest : TestBase() {
 
     @BeforeEach
     fun mock() {
+        whenever(preferences.get(BooleanKey.OApsxdriponeminute)).thenReturn(false)
         plugin =
-            BgQualityCheckPlugin(aapsLogger, rh, rxBus, iobCobCalculator, dateUtil, org.mockito.kotlin.mock())
+            BgQualityCheckPlugin(aapsLogger, rh, rxBus, iobCobCalculator, dateUtil, org.mockito.kotlin.mock(), preferences)
         whenever(iobCobCalculator.ads).thenReturn(autosensDataStore)
         whenever(dateUtil.now()).thenReturn(now)
     }
@@ -557,4 +561,54 @@ class BgQualityCheckPluginTest : TestBase() {
         assertThat(plugin.isLgsForced(ConstraintObject(false, aapsLogger)).value()).isTrue()
     }
 
+    @Test
+    fun `one minute mode skips DOUBLED state`() {
+        whenever(preferences.get(BooleanKey.OApsxdriponeminute)).thenReturn(true)
+        val duplicatedData: MutableList<GV> = ArrayList()
+        duplicatedData.add(
+            GV(
+                raw = 0.0,
+                noise = 0.0,
+                value = 100.0,
+                timestamp = T.mins(20).msecs(),
+                sourceSensor = SourceSensor.LIBRE_1,
+                trendArrow = TrendArrow.FLAT
+            )
+        )
+        duplicatedData.add(
+            GV(
+                raw = 0.0,
+                noise = 0.0,
+                value = 100.0,
+                timestamp = T.mins(20).msecs() + 1,
+                sourceSensor = SourceSensor.LIBRE_1,
+                trendArrow = TrendArrow.FLAT
+            )
+        )
+        duplicatedData.add(
+            GV(
+                raw = 0.0,
+                noise = 0.0,
+                value = 100.0,
+                timestamp = T.mins(10).msecs(),
+                sourceSensor = SourceSensor.LIBRE_1,
+                trendArrow = TrendArrow.FLAT
+            )
+        )
+        whenever(autosensDataStore.getBgReadingsDataTableCopy()).thenReturn(duplicatedData)
+        whenever(autosensDataStore.lastUsed5minCalculation).thenReturn(true)
+
+        plugin.processBgData()
+        assertThat(plugin.state).isNotEqualTo(BgQualityCheck.State.DOUBLED)
+        assertThat(plugin.state).isEqualTo(BgQualityCheck.State.FIVE_MIN_DATA)
+    }
+
+    @Test
+    fun `one minute mode ignores DOUBLED state in constraints`() = runTest {
+        whenever(preferences.get(BooleanKey.OApsxdriponeminute)).thenReturn(true)
+        plugin.state = BgQualityCheck.State.DOUBLED
+
+        assertThat(plugin.applyMaxIOBConstraints(ConstraintObject(10.0, aapsLogger)).value()).isWithin(0.001).of(10.0)
+        assertThat(plugin.isLgsForced(ConstraintObject(false, aapsLogger)).value()).isFalse()
+    }
 }

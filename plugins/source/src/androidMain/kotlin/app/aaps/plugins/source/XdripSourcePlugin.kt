@@ -21,6 +21,9 @@ import app.aaps.core.interfaces.plugin.PluginBase
 import app.aaps.core.interfaces.plugin.PluginDescription
 import app.aaps.core.interfaces.receivers.Intents
 import app.aaps.core.interfaces.resources.ResourceHelper
+import app.aaps.core.interfaces.rx.bus.RxBus
+import app.aaps.core.interfaces.rx.events.EventNewBG
+import app.aaps.core.interfaces.rx.events.EventRefreshOverview
 import app.aaps.core.interfaces.source.BgSource
 import app.aaps.core.interfaces.source.XDripSource
 import app.aaps.core.interfaces.utils.DateUtil
@@ -66,7 +69,8 @@ class XdripSourcePlugin(
     notificationManager: NotificationManager,
     private val persistenceLayer: PersistenceLayer,
     private val context: Context,
-    private val dateUtil: DateUtil
+    private val dateUtil: DateUtil,
+    internal val rxBus: RxBus
 ) : AbstractBgSourceWithSensorInsertLogPlugin(
     pluginDescription = PluginDescription()
         .mainType(PluginType.BGSOURCE)
@@ -229,13 +233,17 @@ class XdripSourcePlugin(
             else -> return
         }
 
-        if (timestamp == XdripSourceWorker.lastDataTimestamp || timestamp == lastPolledTimestamp) {
+        val isOneMinute = preferences.get(BooleanKey.OApsxdriponeminute)
+        val minInterval = if (isOneMinute) 45_000L else 240_000L
+
+        if (timestamp <= XdripSourceWorker.lastDataTimestamp || timestamp <= lastPolledTimestamp) {
             aapsLogger.debug(LTag.BGSOURCE, "Direct broadcast: skipping duplicate timestamp $timestamp")
             return
         }
 
-        if (!preferences.get(BooleanKey.OApsxdriponeminute) && timestamp - XdripSourceWorker.lastDataTimestamp < 240000L) {
-            aapsLogger.debug(LTag.BGSOURCE, "Direct broadcast: ignoring data, not enough time passed since last processing")
+        val lastTs = maxOf(XdripSourceWorker.lastDataTimestamp, lastPolledTimestamp)
+        if (lastTs > 0L && timestamp - lastTs <= minInterval) {
+            aapsLogger.debug(LTag.BGSOURCE, "Direct broadcast: ignoring data, timestamp difference ${timestamp - lastTs} ms <= $minInterval ms")
             return
         }
 
@@ -244,9 +252,19 @@ class XdripSourcePlugin(
 
         try {
             persistenceLayer.insertCgmSourceData(Sources.Xdrip, listOf(gv), emptyList(), null)
-            aapsLogger.info(LTag.BGSOURCE, "Direct broadcast: inserted new SGV ${gv.value} at $timestamp from $action")
+            sendNewBgEvents(gv.timestamp)
+            aapsLogger.info(LTag.BGSOURCE, "Direct broadcast: inserted new SGV ${gv.value} at $timestamp from $action (fired EventNewBG & EventRefreshOverview)")
         } catch (e: Exception) {
             aapsLogger.error(LTag.BGSOURCE, "Direct broadcast: error inserting data", e)
+        }
+    }
+
+    fun sendNewBgEvents(timestamp: Long) {
+        try {
+            rxBus.send(EventNewBG(timestamp))
+            rxBus.send(EventRefreshOverview("XdripSourcePlugin", now = true))
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.BGSOURCE, "Error sending EventNewBG/EventRefreshOverview", e)
         }
     }
 
@@ -255,12 +273,15 @@ class XdripSourcePlugin(
         sgv: Double,
         now: Long,
         lastPolledTs: Long,
-        lastWorkerTs: Long
+        lastWorkerTs: Long,
+        isOneMinute: Boolean = true
     ): Boolean {
         if (timestamp <= 0 || sgv <= 0.0) return false
         if (now - timestamp > 600_000L) return false
         if (timestamp - now > 60_000L) return false
-        if (timestamp <= lastPolledTs || timestamp <= lastWorkerTs) return false
+        val minInterval = if (isOneMinute) 45_000L else 240_000L
+        val lastTs = maxOf(lastPolledTs, lastWorkerTs)
+        if (timestamp <= lastTs || (lastTs > 0L && timestamp - lastTs <= minInterval)) return false
         return true
     }
 
@@ -312,7 +333,7 @@ class XdripSourcePlugin(
                 val device = item.optString("device", "xDrip")
 
                 val now = System.currentTimeMillis()
-                if (isValidPolledReading(timestamp, sgv, now, lastPolledTimestamp, XdripSourceWorker.lastDataTimestamp)) {
+                if (isValidPolledReading(timestamp, sgv, now, lastPolledTimestamp, XdripSourceWorker.lastDataTimestamp, preferences.get(BooleanKey.OApsxdriponeminute))) {
                     lastPolledTimestamp = timestamp
                     XdripSourceWorker.lastDataTimestamp = timestamp
 
@@ -325,6 +346,7 @@ class XdripSourcePlugin(
                         sourceSensor = SourceSensor.fromString(device)
                     )
                     persistenceLayer.insertCgmSourceData(Sources.Xdrip, listOf(gv), emptyList(), null)
+                    sendNewBgEvents(gv.timestamp)
                     aapsLogger.info(LTag.BGSOURCE, "xDrip 1-min poller: inserted new SGV $sgv at $timestamp, loop triggered")
                 }
             }
@@ -414,12 +436,13 @@ class XdripSourcePlugin(
                 aapsLogger.warn(LTag.BGSOURCE, "Skipping xDrip bundle: missing or invalid timestamp")
                 return
             }
-            if (currentTimestamp == lastDataTimestamp) {
-                aapsLogger.debug(LTag.BGSOURCE, "Ignoring duplicate xDrip data: $currentTimestamp == $lastDataTimestamp")
+            if (currentTimestamp <= lastDataTimestamp) {
+                aapsLogger.debug(LTag.BGSOURCE, "Ignoring duplicate or older xDrip data: $currentTimestamp <= $lastDataTimestamp")
                 return
             }
-            if (!preferences.get(BooleanKey.OApsxdriponeminute) && currentTimestamp - lastDataTimestamp < 240000) {
-                aapsLogger.debug(LTag.BGSOURCE, "Ignoring data, not enough time passed since last processing")
+            val minInterval = if (preferences.get(BooleanKey.OApsxdriponeminute)) 45_000L else 240_000L
+            if (lastDataTimestamp > 0 && currentTimestamp - lastDataTimestamp <= minInterval) {
+                aapsLogger.debug(LTag.BGSOURCE, "Ignoring data, not enough time passed since last processing ($currentTimestamp - $lastDataTimestamp <= $minInterval)")
                 return
             }
             lastDataTimestamp = maxOf(lastDataTimestamp, currentTimestamp)
@@ -457,6 +480,7 @@ class XdripSourcePlugin(
             // Always update glucoseValues, but use the decided sensorStartTime
             if (glucoseValues[0].timestamp > 0 && glucoseValues[0].value > 0.0) {
                 persistenceLayer.insertCgmSourceData(Sources.Xdrip, glucoseValues, emptyList(), finalSensorStartTime)
+                xdripSourcePlugin.sendNewBgEvents(glucoseValues[0].timestamp)
             } else {
                 aapsLogger.warn(LTag.BGSOURCE, "Skipping xDrip bundle: missing glucoseValue")
                 return
