@@ -4,6 +4,7 @@ import app.aaps.plugins.source.AidexPlugin
 import app.aaps.plugins.source.DexcomPlugin
 import app.aaps.plugins.source.GlimpPlugin
 import app.aaps.plugins.source.MM640gPlugin
+import app.aaps.plugins.source.OttaiPlugin
 import app.aaps.plugins.source.PatchedSiAppPlugin
 import app.aaps.plugins.source.PatchedSinoAppPlugin
 import app.aaps.plugins.source.PoctechPlugin
@@ -29,7 +30,7 @@ class SourceGraphTest {
     private fun graph(): SourceMetroGraph = testRoot().sourceGraph
 
     @Test
-    fun `all twelve source workers are registered`() {
+    fun `all thirteen source workers are registered`() {
         assertThat(graph().workerCreators.keys).containsExactly(
             AidexPlugin.AidexWorker::class,
             DexcomPlugin.DexcomWorker::class,
@@ -37,6 +38,7 @@ class SourceGraphTest {
             InstaraPlugin.InstaraWorker::class,
             InstaraStaleCheckWorker::class,
             MM640gPlugin.MM640gWorker::class,
+            OttaiPlugin.OttaiWorker::class,
             PatchedSiAppPlugin.PatchedSiAppWorker::class,
             PatchedSinoAppPlugin.PatchedSinoAppWorker::class,
             PoctechPlugin.PoctechWorker::class,

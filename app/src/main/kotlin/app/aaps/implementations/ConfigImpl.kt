@@ -37,13 +37,13 @@ class ConfigImpl(
 ) : Config {
 
     override val SUPPORTED_NS_VERSION = 150000 // 15.0.0
-    override val APS = BuildConfig.FLAVOR == "fulldev" || BuildConfig.FLAVOR == "userfull" || BuildConfig.FLAVOR == "full"
+    override val APS = BuildConfig.FLAVOR == "full"
     override val AAPSCLIENT = BuildConfig.FLAVOR == "aapsclient" || BuildConfig.FLAVOR == "aapsclient2" || BuildConfig.FLAVOR == "aapsclient3"
     override val AAPSCLIENT1 = BuildConfig.FLAVOR == "aapsclient"
     override val AAPSCLIENT2 = BuildConfig.FLAVOR == "aapsclient2"
     override val AAPSCLIENT3 = BuildConfig.FLAVOR == "aapsclient3"
     override val PUMPCONTROL = BuildConfig.FLAVOR == "pumpcontrol"
-    override val PUMPDRIVERS = BuildConfig.FLAVOR == "fulldev" || BuildConfig.FLAVOR == "userfull" || BuildConfig.FLAVOR == "pumpcontrol" || BuildConfig.FLAVOR == "full"
+    override val PUMPDRIVERS = BuildConfig.FLAVOR == "pumpcontrol" || BuildConfig.FLAVOR == "full"
     override val FLAVOR = BuildConfig.FLAVOR
     override val VERSION_NAME = BuildConfig.VERSION_NAME
     override val HEAD = BuildConfig.HEAD
@@ -163,8 +163,6 @@ class ConfigImpl(
     }
     override fun isDev(): Boolean {
         if (BuildConfig.DEBUG) return true
-        if (BuildConfig.FLAVOR == "fulldev") return true
-        if (BuildConfig.FLAVOR == "userfull") return false
         return (VERSION.contains("-") || VERSION.matches(Regex(".*[a-zA-Z]+.*"))) && !VERSION.contains("-beta") && !VERSION.contains("-rc")
     }
     // The override is read first and never cached. The instrumented tests change which options they

@@ -10,6 +10,7 @@ import app.aaps.core.interfaces.aps.GlucoseStatusSMB
 import app.aaps.core.interfaces.aps.IobTotal
 import app.aaps.core.interfaces.aps.MealData
 import app.aaps.core.interfaces.aps.OapsProfile
+import app.aaps.core.interfaces.aps.OapsProfileAimi
 import app.aaps.core.interfaces.aps.OapsProfileAutoIsf
 import app.aaps.core.interfaces.aps.Predictions
 import app.aaps.core.interfaces.aps.RT
@@ -120,6 +121,7 @@ internal class APSResultExtensionTest {
         override var iobData: Array<IobTotal>? = null
         override var currentTemp: CurrentTemp? = null
         override var oapsProfile: OapsProfile? = null
+        override var oapsProfileAimi: OapsProfileAimi? = null
         override var oapsProfileAutoIsf: OapsProfileAutoIsf? = null
         override var mealData: MealData? = null
 
@@ -134,6 +136,7 @@ internal class APSResultExtensionTest {
         override var deliverAt: Long = 0L
         override var targetBG: Double = 0.0
         override var hasPredictions: Boolean = false
+        override var isHypoRisk: Boolean = false
         override var variableSens: Double? = null
         override var isfMgdlForCarbs: Double? = null
         override var scriptDebug: List<String>? = null
