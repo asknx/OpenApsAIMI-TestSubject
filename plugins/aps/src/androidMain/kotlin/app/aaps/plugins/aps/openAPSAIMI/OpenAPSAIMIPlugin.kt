@@ -148,7 +148,8 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
     private val contextManager: app.aaps.plugins.aps.openAPSAIMI.context.ContextManager, // 🎯 Context Manager
     private val aimiBackupManager: AimiBackupManager, // ☁️ Cloud Backup Manager (Force Init)
     private val geminiOAuthManager: app.aaps.plugins.aps.openAPSAIMI.llm.gemini.GeminiOAuthManager,
-    private val logcatExporter: app.aaps.plugins.aps.openAPSAIMI.utils.LogcatExporter
+    private val logcatExporter: app.aaps.plugins.aps.openAPSAIMI.utils.LogcatExporter,
+    private val nightAlarmEngine: app.aaps.plugins.aps.openAPSAIMI.nightalarm.NightAlarmEngine
 ) : app.aaps.core.interfaces.plugin.PluginBaseWithPreferences(
     PluginDescription()
         .mainType(PluginType.APS)
@@ -166,7 +167,9 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
         .showInList { config.APS }
         .description(TextRef.AndroidRes(R.string.description_openapsaimi))
         .setDefault(),
-    ownPreferences = app.aaps.plugins.aps.openAPSAIMI.keys.AimiLongKey.entries + app.aaps.plugins.aps.openAPSAIMI.keys.AimiStringKey.entries,
+    ownPreferences = app.aaps.plugins.aps.openAPSAIMI.keys.AimiLongKey.entries +
+        app.aaps.plugins.aps.openAPSAIMI.keys.AimiStringKey.entries +
+        app.aaps.plugins.aps.openAPSAIMI.keys.AimiNightAlarmKeys.allKeys,
     aapsLogger, rh, preferences, notificationManager
 ), APS, PluginConstraints {
 
@@ -209,6 +212,14 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
             aapsLogger.info(LTag.APS, "✅ AIMI Physiological Manager started successfully")
         } catch (e: Exception) {
             aapsLogger.error(LTag.APS, "❌ Failed to start AIMI Physiological Manager", e)
+        }
+
+        // 🌙 Start Night Alarm Policy & Escalation Engine
+        try {
+            nightAlarmEngine.start()
+            aapsLogger.info(LTag.APS, "✅ AIMI NightAlarmEngine started successfully")
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "❌ Failed to start AIMI NightAlarmEngine", e)
         }
 
         physioJob?.cancel()
@@ -295,6 +306,14 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
             aapsLogger.info(LTag.APS, "🛑 AIMI Physiological Manager stopped")
         } catch (e: Exception) {
             aapsLogger.error(LTag.APS, "Error stopping AIMI Physiological Manager", e)
+        }
+
+        // 🌙 Stop Night Alarm Policy & Escalation Engine
+        try {
+            nightAlarmEngine.stop()
+            aapsLogger.info(LTag.APS, "🛑 AIMI NightAlarmEngine stopped")
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "Error stopping AIMI NightAlarmEngine", e)
         }
 
         try {
@@ -1222,6 +1241,20 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
                     }
                 )
             ),
+
+            // 2b. Night Alarm Policy & Escalation Engine (Compose M3 sub-screen)
+            ApsIntentKey.AimiNightAlarmSettings.withClick {
+                context.startActivity(Intent(context, app.aaps.plugins.aps.openAPSAIMI.nightalarm.AimiNightAlarmSettingsActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            },
+
+            // 2c. Unified System Permissions Hub (Compose M3 sub-screen)
+            ApsIntentKey.AimiSystemPermissions.withClick {
+                context.startActivity(Intent(context, app.aaps.plugins.aps.openAPSAIMI.permissions.SystemPermissionsActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+            },
 
             // 3. Physiological Assistant SubScreen
             PreferenceSubScreenDef(

@@ -16,6 +16,7 @@ import app.aaps.core.interfaces.notifications.AapsNotification
 import app.aaps.core.interfaces.notifications.AlarmSound
 import app.aaps.core.interfaces.notifications.AlarmSoundPlayer
 import app.aaps.core.interfaces.notifications.NotificationHolder
+import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.notifications.NotificationLevel
 import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.notifications.SystemNotificationPlatform
@@ -90,7 +91,10 @@ class AndroidSystemNotificationPlatform(
                 body = notification.text,
                 urgent = true
             )
-        } else if (preferences.get(BooleanKey.AlertUrgentAsAndroidNotification) && notification.actions.isEmpty()) {
+        } else if (
+            notification.id in ALWAYS_TRAY_IDS ||
+            (preferences.get(BooleanKey.AlertUrgentAsAndroidNotification) && notification.actions.isEmpty())
+        ) {
             raiseSystemNotification(notification, title)
         }
     }
@@ -173,7 +177,11 @@ class AndroidSystemNotificationPlatform(
         // Keyed by instanceKey, which the registry also cancels by. For everything that cannot appear
         // twice that is the same number as before (instanceKey == id.ordinal); for the few that can, it
         // is what stops a second one replacing the first in the tray.
-        notificationManager.notify(n.instanceKey, builder.build())
+        try {
+            notificationManager.notify(n.instanceKey, builder.build())
+        } catch (e: SecurityException) {
+            aapsLogger.warn(LTag.NOTIFICATION, "POST_NOTIFICATIONS denied for id=${n.id}: ${e.message}")
+        }
     }
 
     private fun deleteIntent(instanceKey: Int): PendingIntent {
@@ -194,5 +202,19 @@ class AndroidSystemNotificationPlatform(
          * the same number.
          */
         const val EXTRA_INSTANCE_KEY = "instanceKey"
+
+        /**
+         * Critical pump and AIMI alerts that must always reach the Android system tray even when
+         * `sound == null`, `AlertUrgentAsAndroidNotification` is disabled, or actions are attached.
+         */
+        val ALWAYS_TRAY_IDS = setOf(
+            NotificationId.PUMP_ERROR,
+            NotificationId.PUMP_WARNING,
+            NotificationId.PUMP_SUSPENDED,
+            NotificationId.PUMP_UNREACHABLE,
+            NotificationId.AIMI_HYPO_RISK,
+            NotificationId.AIMI_TRAJECTORY_ALERT,
+            NotificationId.AIMI_WCYCLE_ALERT
+        )
     }
 }

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.plugin.PermissionGroup
@@ -140,6 +141,10 @@ class PluginPermissionsImpl(
                 val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 am.canScheduleExactAlarms().not()
             }
+
+            Manifest.permission.POST_NOTIFICATIONS                   ->
+                ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED ||
+                    !NotificationManagerCompat.from(context).areNotificationsEnabled()
 
             PERMISSION_NOTIFICATION_LISTENER                         ->
                 !isNotificationListenerEnabled(context)

@@ -31,6 +31,8 @@ import app.aaps.core.ui.compose.MetroAppCompatActivity
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.plugins.aps.R
 import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.AuditorAIService
+import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.ui.AuditorNotificationManager
+import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.ui.AuditorStatusLiveData
 import app.aaps.plugins.aps.openAPSAIMI.advisor.data.AdvisorHistoryRepository
 import app.aaps.plugins.aps.openAPSAIMI.advisor.ui.AimiProfileAdvisorScreen
 import app.aaps.plugins.aps.openAPSAIMI.learning.UnifiedReactivityLearner
@@ -54,6 +56,8 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
     @Inject lateinit var tddCalculator: TddCalculator
     @Inject lateinit var tirCalculator: TirCalculator
     @Inject lateinit var auditorAIService: AuditorAIService
+    @Inject lateinit var auditorNotificationManager: AuditorNotificationManager
+    @Inject lateinit var auditorStatusLiveData: AuditorStatusLiveData
     @Inject lateinit var geminiOAuthManager: GeminiOAuthManager
 
     private lateinit var advisorService: AimiAdvisorService
@@ -153,7 +157,25 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
             }
         }
 
+        handleNotificationIntent(intent, isNewIntent = false)
         loadReport(7)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent, isNewIntent = true)
+    }
+
+    private fun handleNotificationIntent(incoming: Intent?, isNewIntent: Boolean) {
+        val fromNotification = incoming?.getBooleanExtra(AuditorNotificationManager.EXTRA_FROM_NOTIFICATION, false) == true
+        if (fromNotification) {
+            auditorNotificationManager.cancelNotification()
+            auditorStatusLiveData.markAsRead()
+            if (isNewIntent) {
+                loadReport(selectedPeriodDaysState.value)
+            }
+        }
     }
 
     private fun loadReport(days: Int = 7) {

@@ -5,6 +5,7 @@ import app.aaps.plugins.aps.openAPSAIMI.advisor.AimiModeSettingsActivity
 import app.aaps.plugins.aps.openAPSAIMI.advisor.AimiProfileAdvisorActivity
 import app.aaps.plugins.aps.openAPSAIMI.advisor.meal.MealAdvisorActivity
 import app.aaps.plugins.aps.openAPSAIMI.context.ui.ContextActivity
+import app.aaps.plugins.aps.openAPSAIMI.nightalarm.AimiNightAlarmSettingsActivity
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.BindingContainer
 import dev.zacsweers.metro.ClassKey
@@ -46,4 +47,10 @@ object ApsMemberInjectors {
     @IntoMap
     @ClassKey(app.aaps.plugins.aps.openAPSAIMI.advisor.AimiModelPickerActivity::class)
     fun bindAimiModelPickerActivity(injector: MembersInjector<app.aaps.plugins.aps.openAPSAIMI.advisor.AimiModelPickerActivity>): MembersInjector<*> = injector
+
+    @Provides
+    @FeatureMemberInjectors
+    @IntoMap
+    @ClassKey(AimiNightAlarmSettingsActivity::class)
+    fun bindAimiNightAlarmSettingsActivity(injector: MembersInjector<AimiNightAlarmSettingsActivity>): MembersInjector<*> = injector
 }

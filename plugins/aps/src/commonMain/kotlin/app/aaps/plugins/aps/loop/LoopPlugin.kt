@@ -74,6 +74,8 @@ import app.aaps.plugins.aps.ApsStrings
 import app.aaps.plugins.aps.loop.events.EventLoopSetLastRunGui
 import app.aaps.plugins.aps.loop.extensions.jsonObject
 import app.aaps.plugins.aps.loop.runningMode.RunningModeReconciler
+import app.aaps.plugins.aps.nightalarm.DeliveryAttemptKind
+import app.aaps.plugins.aps.nightalarm.EventDeliveryAttempt
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.ContributesIntoMap
@@ -771,6 +773,20 @@ class LoopPlugin(
                             val tbrResult = applyTBRRequest(resultAfterConstraints, profile)
                             lastRun.tbrSetByPump = tbrResult
                             lastRun.lastTBRRequest = lastRun.lastAPSRun
+                            if (resultAfterConstraints.isTempBasalRequested) {
+                                rxBus.send(
+                                    EventDeliveryAttempt(
+                                        kind = DeliveryAttemptKind.TBR,
+                                        requested = resultAfterConstraints.rate,
+                                        delivered = if (tbrResult.success || tbrResult.enacted) resultAfterConstraints.rate else 0.0,
+                                        success = tbrResult.success,
+                                        enacted = tbrResult.enacted,
+                                        cancelled = tbrResult.cancelled,
+                                        timestampMs = dateUtil.now(),
+                                        comment = tbrResult.comment
+                                    )
+                                )
+                            }
                             if (tbrResult.enacted || tbrResult.success) {
                                 lastRun.lastTBREnact = dateUtil.now()
                                 // deliverAt is used to prevent executing too old SMB request (older than 1 min)
@@ -779,6 +795,18 @@ class LoopPlugin(
                                 rxBus.send(EventLoopUpdateGui())
                                 if (resultAfterConstraints.isBolusRequested) {
                                     val smbResult = applySMBRequest(resultAfterConstraints)
+                                    rxBus.send(
+                                        EventDeliveryAttempt(
+                                            kind = DeliveryAttemptKind.SMB,
+                                            requested = resultAfterConstraints.smb,
+                                            delivered = smbResult.bolusDelivered,
+                                            success = smbResult.success,
+                                            enacted = smbResult.enacted,
+                                            cancelled = smbResult.cancelled,
+                                            timestampMs = dateUtil.now(),
+                                            comment = smbResult.comment
+                                        )
+                                    )
                                     if (smbResult.enacted || smbResult.success) {
                                         lastRun.smbSetByPump = smbResult
                                         lastRun.lastSMBRequest = lastRun.lastAPSRun

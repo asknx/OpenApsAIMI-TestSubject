@@ -393,7 +393,18 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                                         }
                                     )
                                 } catch (_: ActivityNotFoundException) {
-                                    permissionsSnackbarHostState.showSnackbar(getString(app.aaps.plugins.configuration.R.string.alert_dialog_permission_battery_optimization_failed))
+                                    val openedFallback = runCatching {
+                                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                    }.isSuccess || runCatching {
+                                        startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = "package:$packageName".toUri()
+                                            }
+                                        )
+                                    }.isSuccess
+                                    if (!openedFallback) {
+                                        permissionsSnackbarHostState.showSnackbar(getString(app.aaps.plugins.configuration.R.string.alert_dialog_permission_battery_optimization_failed))
+                                    }
                                 }
 
                             effect.group.permissions.contains(PluginPermissionsImpl.PERMISSION_SELECT_DIRECTORY)        ->
@@ -404,14 +415,26 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                                 }
 
                             effect.group.permissions.contains(DexcomPlugin.PERMISSION)                                  ->
-                                startActivity(Intent(this@ComposeMainActivity, RequestDexcomPermissionActivity::class.java))
+                                runCatching {
+                                    startActivity(Intent(this@ComposeMainActivity, RequestDexcomPermissionActivity::class.java))
+                                }
 
                             effect.group.permissions.contains(Manifest.permission.POST_NOTIFICATIONS)                   ->
-                                startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                try {
+                                    startActivity(
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                        }
+                                    )
+                                } catch (_: ActivityNotFoundException) {
+                                    runCatching {
+                                        startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = "package:$packageName".toUri()
+                                            }
+                                        )
                                     }
-                                )
+                                }
 
                             effect.group.permissions.contains(Manifest.permission.SCHEDULE_EXACT_ALARM)                 ->
                                 // Every user can get here now, not only EOPatch users. If a ROM has no screen
@@ -433,7 +456,17 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                                 }
 
                             effect.group.permissions.contains(PluginPermissionsImpl.PERMISSION_NOTIFICATION_LISTENER)   ->
-                                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                try {
+                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                } catch (_: ActivityNotFoundException) {
+                                    runCatching {
+                                        startActivity(
+                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                data = "package:$packageName".toUri()
+                                            }
+                                        )
+                                    }
+                                }
                         }
 
                     is PermissionsSideEffect.ShowError ->
@@ -445,11 +478,13 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                             actionLabel = getString(app.aaps.ui.R.string.permission_open_settings),
                         )
                         if (result == SnackbarResult.ActionPerformed) {
-                            startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = "package:$packageName".toUri()
-                                }
-                            )
+                            runCatching {
+                                startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                        data = "package:$packageName".toUri()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -714,6 +749,8 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                     "comparator" -> startActivity(Intent(this, app.aaps.activities.ComparatorActivity::class.java))
                     "adjustment_details" -> startActivity(Intent(this, app.aaps.plugins.main.general.dashboard.AdjustmentDetailsActivity::class.java))
                     "aimi_modes" -> startActivity(Intent(this, app.aaps.plugins.aps.openAPSAIMI.advisor.AimiModeSettingsActivity::class.java))
+                    "night_alarms" -> startActivity(Intent(this, app.aaps.plugins.aps.openAPSAIMI.nightalarm.AimiNightAlarmSettingsActivity::class.java))
+                    "system_permissions" -> startActivity(Intent(this, app.aaps.plugins.aps.openAPSAIMI.permissions.SystemPermissionsActivity::class.java))
                     "user_manual" -> startActivity(Intent(this, app.aaps.plugins.main.general.manual.UserManualActivity::class.java))
                     "abbreviations" -> startActivity(Intent(this, app.aaps.activities.AbbreviationsActivity::class.java))
                 }

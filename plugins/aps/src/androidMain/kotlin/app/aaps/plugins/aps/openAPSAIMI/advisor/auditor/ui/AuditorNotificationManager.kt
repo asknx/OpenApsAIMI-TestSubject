@@ -1,180 +1,162 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.ui
 
-import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import app.aaps.core.interfaces.resources.ResourceHelper
-import app.aaps.core.ui.R
+import app.aaps.core.interfaces.logging.AAPSLogger
+import app.aaps.core.interfaces.logging.LTag
+import app.aaps.core.ui.R as CoreUiR
+import app.aaps.plugins.aps.R
+import app.aaps.plugins.aps.nightalarm.AuditorReportNotificationRouter
+import app.aaps.plugins.aps.nightalarm.AuditorReportSource
+import app.aaps.plugins.aps.openAPSAIMI.advisor.AimiProfileAdvisorActivity
 import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.model.AuditorUIState
+import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import dev.zacsweers.metro.AppScope
 
 /**
- * AIMI Auditor Notification Manager
- * 
- * Manages discrete notifications when new Auditor insights are available
- * 
- * Features:
- * - Silent notifications (no sound/vibration)
- * - BigTextStyle with insight summary
- * - Action button to open report
- * - Auto-dismiss when report opened
- * - Rate limiting (max 1 per 30 min)
+ * AIMI AI Report Notification Manager.
+ *
+ * Posts real Android system notifications into channel `aimi_ai_report` (IMPORTANCE_DEFAULT)
+ * whenever a genuine external AI Auditor verdict or scheduled coaching report is generated.
+ * Local Sentinel-only `OK_CONFIRM` decisions are filtered out by [AuditorReportNotificationRouter].
+ *
+ * Tapping the notification opens [AimiProfileAdvisorActivity] directly in foreground, background,
+ * or cold start, and clears notification ID [NOTIFICATION_ID].
  */
 @SingleIn(AppScope::class)
 class AuditorNotificationManager @Inject constructor(
     private val context: Context,
-    private val rh: ResourceHelper
+    private val aapsLogger: AAPSLogger
 ) {
-    
+    private val router = AuditorReportNotificationRouter()
+
     companion object {
-        private const val CHANNEL_ID = "AIMI_AUDITOR_INSIGHTS"
-        private const val CHANNEL_NAME = "AIMI Auditor Insights"
-        private const val NOTIFICATION_ID = 8888  // Unique ID for Auditor
+        const val CHANNEL_ID = AuditorReportNotificationRouter.CHANNEL_ID
+        const val NOTIFICATION_ID = AuditorReportNotificationRouter.NOTIFICATION_ID
+        const val EXTRA_FROM_NOTIFICATION = AuditorReportNotificationRouter.EXTRA_FROM_NOTIFICATION
     }
-    
+
     init {
         createNotificationChannel()
     }
-    
-    /**
-     * Create notification channel for Android O+
-     */
+
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_LOW  // Silent, no sound
-            ).apply {
-                description = "Notifications when new AIMI Auditor insights are available"
-                enableVibration(false)
-                setSound(null, null)
-                setShowBadge(true)
-            }
-            
-            val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            context.getString(R.string.aimi_ai_report_channel_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = context.getString(R.string.aimi_ai_report_channel_desc)
+            setShowBadge(true)
         }
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notificationManager.createNotificationChannel(channel)
     }
-    
+
     /**
-     * Show notification for new insights
+     * Posts a system notification when a new AI report/verdict is produced.
+     * Filtered by [AuditorReportNotificationRouter] to prevent Sentinel-only false pushes and spam.
      */
-    @SuppressLint("MissingPermission")
-    fun showInsightAvailable(uiState: AuditorUIState) {
-        // Don't notify if not appropriate
-        if (!uiState.shouldNotify) return
-        if (!uiState.isActive()) return
-        
-        // Build notification
+    fun showReportAvailable(
+        source: AuditorReportSource,
+        summary: String,
+        recommendationCount: Int = 1,
+        isWarning: Boolean = false,
+        forceNotify: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val allowed = router.shouldPostNotification(
+            source = source,
+            hasContent = summary.isNotBlank() || recommendationCount > 0,
+            nowMs = nowMs,
+            forceNotify = forceNotify
+        )
+        if (!allowed) return false
+
+        val title = context.getString(
+            if (isWarning) R.string.aimi_ai_report_notif_title_warning
+            else R.string.aimi_ai_report_notif_title_ready
+        )
+        val body = if (recommendationCount > 1) {
+            context.getString(R.string.aimi_ai_report_notif_body_multi, recommendationCount)
+        } else {
+            context.getString(R.string.aimi_ai_report_notif_body_single)
+        }
+        val bigText = if (summary.isNotBlank()) "$body\n\n$summary" else body
+        val colorRes = if (isWarning) app.aaps.core.ui.R.color.warning else app.aaps.core.ui.R.color.inRange
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_audit_monitor)
-            .setContentTitle(getNotificationTitle(uiState))
-            .setContentText(getNotificationText(uiState))
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText(getNotificationBigText(uiState))
-            )
-            .setPriority(NotificationCompat.PRIORITY_LOW)  // Silent
-            .setAutoCancel(true)  // Dismiss when tapped
-            .setOnlyAlertOnce(true)  // No repeat alerts
+            .setSmallIcon(CoreUiR.drawable.ic_audit_monitor)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
             .setContentIntent(createOpenReportIntent())
             .addAction(createOpenReportAction())
-            .setColor(getNotificationColor(uiState))
+            .setColor(context.getColor(colorRes))
             .build()
-        
-        // Show notification
-        try {
+
+        return try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+            aapsLogger.info(LTag.NOTIFICATION, "AuditorNotificationManager: posted AI report notification (source=$source)")
+            true
+        } catch (e: SecurityException) {
+            aapsLogger.warn(LTag.NOTIFICATION, "AuditorNotificationManager: POST_NOTIFICATIONS denied: ${e.message}")
+            false
         } catch (e: Exception) {
-            // Fail silently if notifications disabled
+            aapsLogger.warn(LTag.NOTIFICATION, "AuditorNotificationManager: failed to post AI report notification: ${e.message}")
+            false
         }
     }
-    
+
     /**
-     * Cancel notification (called when report opened)
+     * Backward-compatible overload for [AuditorUIState] callers.
      */
+    fun showInsightAvailable(uiState: AuditorUIState): Boolean {
+        if (!uiState.shouldNotify || !uiState.isActive()) return false
+        return showReportAvailable(
+            source = AuditorReportSource.EXTERNAL_AI_VERDICT,
+            summary = uiState.statusMessage,
+            recommendationCount = uiState.insightCount.coerceAtLeast(1),
+            isWarning = uiState.type == AuditorUIState.StateType.WARNING
+        )
+    }
+
     fun cancelNotification() {
-        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
-    }
-    
-    /**
-     * Get notification title based on state
-     */
-    private fun getNotificationTitle(uiState: AuditorUIState): String {
-        return when (uiState.type) {
-            AuditorUIState.StateType.READY -> "✅ New Auditor Report"
-            AuditorUIState.StateType.WARNING -> "⚠️ Important Auditor Recommendation"
-            else -> "📊 Auditor Insight"
+        try {
+            NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+        } catch (e: Exception) {
+            aapsLogger.warn(LTag.NOTIFICATION, "AuditorNotificationManager: cancel failed: ${e.message}")
         }
     }
-    
-    /**
-     * Get notification text (summary)
-     */
-    private fun getNotificationText(uiState: AuditorUIState): String {
-        val count = uiState.insightCount
-        return if (count > 1) {
-            "$count recommendations available"
-        } else {
-            "New recommendation available"
-        }
-    }
-    
-    /**
-     * Get notification big text (detailed)
-     */
-    private fun getNotificationBigText(uiState: AuditorUIState): String {
-        val base = getNotificationText(uiState)
-        return "$base\n\n${uiState.statusMessage}\n\nTap to view full report"
-    }
-    
-    /**
-     * Get notification color based on type
-     */
-    private fun getNotificationColor(uiState: AuditorUIState): Int {
-        val colorRes = when (uiState.type) {
-            AuditorUIState.StateType.READY -> app.aaps.core.ui.R.color.inRange
-            AuditorUIState.StateType.WARNING -> app.aaps.core.ui.R.color.warning
-            else -> app.aaps.core.ui.R.color.examinedProfile
-        }
-        return context.getColor(colorRes)
-    }
-    
-    /**
-     * Create PendingIntent to open Auditor report
-     * TODO: Replace with actual AuditorVerdictActivity intent
-     */
+
     private fun createOpenReportIntent(): PendingIntent {
-        // 🚀 FIX: Open AimiProfileAdvisorActivity directly instead of a non-existent action
-        val intent = Intent(context, app.aaps.plugins.aps.openAPSAIMI.advisor.AimiProfileAdvisorActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("FROM_NOTIFICATION", true)
+        val intent = Intent(context, AimiProfileAdvisorActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_FROM_NOTIFICATION, true)
         }
-        
         return PendingIntent.getActivity(
             context,
-            NOTIFICATION_ID, // Use unique request code
+            NOTIFICATION_ID,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
-    
-    /**
-     * Create "View Report" action button
-     */
+
     private fun createOpenReportAction(): NotificationCompat.Action {
         return NotificationCompat.Action.Builder(
-            R.drawable.ic_audit_monitor,
-            "View Report",
+            CoreUiR.drawable.ic_audit_monitor,
+            context.getString(R.string.aimi_ai_report_action_open),
             createOpenReportIntent()
         ).build()
     }

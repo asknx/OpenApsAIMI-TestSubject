@@ -9,6 +9,8 @@ import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.StringKey
 import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.plugins.aps.nightalarm.AuditorReportSource
+import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.ui.AuditorNotificationManager
 import app.aaps.plugins.aps.openAPSAIMI.pkpd.PkPdRuntime
 import app.aaps.plugins.aps.openAPSAIMI.model.*
 import kotlinx.coroutines.CoroutineScope
@@ -45,7 +47,8 @@ class AuditorOrchestrator @Inject constructor(
     private val dataCollector: AuditorDataCollector,
     private val aiService: AuditorAIService,
     private val aapsLogger: AAPSLogger,
-    private val physioAdapter: app.aaps.plugins.aps.openAPSAIMI.physio.AIMIInsulinDecisionAdapterMTR
+    private val physioAdapter: app.aaps.plugins.aps.openAPSAIMI.physio.AIMIInsulinDecisionAdapterMTR,
+    private val auditorNotificationManager: AuditorNotificationManager
 ) {
     // 🔄 New State Transition Manager
     private val stateManager = AimiStateTransitionManager(aapsLogger)
@@ -364,7 +367,19 @@ class AuditorOrchestrator @Inject constructor(
                     
                     // Update global cache for RT instrumentation
                     AuditorVerdictCache.update(verdict, modulated)
-                    
+
+                    // Trigger Android system push ONLY for a real external AI verdict (never Sentinel-only OK_CONFIRM)
+                    val isWarningVerdict = verdict.verdict.name.contains("REDUCE", ignoreCase = true) ||
+                        verdict.verdict.name.contains("SOFTEN", ignoreCase = true) ||
+                        verdict.verdict.name.contains("BLOCK", ignoreCase = true)
+                    auditorNotificationManager.showReportAvailable(
+                        source = AuditorReportSource.EXTERNAL_AI_VERDICT,
+                        summary = "${verdict.verdict.name} (${String.format("%.0f%%", safeConfidence * 100)}): ${modulated.reason}",
+                        recommendationCount = 1,
+                        isWarning = isWarningVerdict,
+                        nowMs = now
+                    )
+
                     callback?.invoke(verdict, modulated)
                 } else {
                     aapsLogger.warn(LTag.APS, "AI Auditor: No verdict received (timeout or error)")

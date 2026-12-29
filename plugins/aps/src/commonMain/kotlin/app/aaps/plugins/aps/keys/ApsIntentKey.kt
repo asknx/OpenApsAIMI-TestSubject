@@ -20,5 +20,19 @@ enum class ApsIntentKey(
         title = ApsStrings.openapsama_link_to_preference_json_doc_txt,
         preferenceType = PreferenceType.URL,
         urlRef = ApsStrings.openapsama_link_to_preference_json_doc
+    ),
+    AimiNightAlarmSettings(
+        key = "aimi_night_alarm_settings",
+        title = ApsStrings.night_alarm_title,
+        summary = ApsStrings.night_alarm_summary,
+        preferenceType = PreferenceType.CLICK,
+        exportable = false
+    ),
+    AimiSystemPermissions(
+        key = "aimi_system_permissions",
+        title = ApsStrings.sys_perm_title,
+        summary = ApsStrings.sys_perm_summary,
+        preferenceType = PreferenceType.CLICK,
+        exportable = false
     )
 }
