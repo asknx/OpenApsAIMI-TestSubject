@@ -139,6 +139,7 @@ class UserEntryPresentationHelperImpl(
         Sources.Food                -> IcPluginFood
         Sources.Garmin              -> IcPluginGarmin
         Sources.Glimp               -> IcPluginGlimp
+        Sources.GlucodataMinute     -> IcGenericCgm
         Sources.Glunovo             -> IcPluginGlunovo
         Sources.Insight             -> IcPluginInsight
         Sources.Instara             -> IcGenericCgm
@@ -227,6 +228,7 @@ class UserEntryPresentationHelperImpl(
         Sources.Food                -> ElementType.FOOD_MANAGEMENT.color()
         Sources.Garmin              -> ElementType.AAPS.color()
         Sources.Glimp               -> ElementType.CGM_DEX.color()
+        Sources.GlucodataMinute     -> ElementType.CGM_DEX.color()
         Sources.Glunovo             -> ElementType.CGM_DEX.color()
         Sources.Insight             -> ElementType.PUMP.color()
         Sources.Instara             -> ElementType.CGM_DEX.color()

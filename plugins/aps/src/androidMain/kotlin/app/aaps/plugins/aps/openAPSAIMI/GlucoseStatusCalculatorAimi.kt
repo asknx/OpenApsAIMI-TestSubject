@@ -55,6 +55,8 @@ class GlucoseStatusCalculatorAimi @Inject constructor(
 
     private var last: Result? = null
     private var lastTs: Long = 0L
+    private var lastHeadTimestamp: Long = 0L
+    private var lastHeadValue: Double = Double.NaN
 
     /** API “standard” pour le plugin: renvoie un GlucoseStatusAIMI. */
     fun getGlucoseStatusData(allowOldData: Boolean): GlucoseStatusAIMI? =
@@ -72,16 +74,16 @@ class GlucoseStatusCalculatorAimi @Inject constructor(
 
     /** Recalcule et renvoie (GS AIMI + features). */
     fun compute(allowOldData: Boolean): Result {
-        val data = iobCobCalculator.ads.getBucketedDataTableCopy()
+        val data = buildEffectiveData()
         if (data == null || data.isEmpty()) {
             log.debug(LTag.GLUCOSE, "AIMI GS: no data")
-            return storeAndReturn(null, null)
+            return storeAndReturn(null, null, 0L, Double.NaN)
         }
 
         val now = dateUtil.now()
         if (data[0].timestamp < now - Defaults.FRESHNESS_MIN * 60 * 1000L && !allowOldData) {
             log.debug(LTag.GLUCOSE, "AIMI GS: old data")
-            return storeAndReturn(null, null)
+            return storeAndReturn(null, null, data[0].timestamp, data[0].recalculated)
         }
 
         // 1) Deltas standard
@@ -181,18 +183,53 @@ class GlucoseStatusCalculatorAimi @Inject constructor(
                 "NG=$isNg"
         )
 
-        return storeAndReturn(gsAimi, features)
+        return storeAndReturn(gsAimi, features, head.timestamp, head.recalculated)
     }
 
-    private fun storeAndReturn(gs: GlucoseStatusAIMI?, features: AimiBgFeatures?): Result {
+    private fun buildEffectiveData(): MutableList<app.aaps.core.data.iob.InMemoryGlucoseValue>? {
+        val data = iobCobCalculator.ads.getBucketedDataTableCopy()
+        if (data.isNullOrEmpty()) return data
+        val latest = iobCobCalculator.ads.latestBg()
+        return if (latest != null && latest.value > 39.0 && latest.timestamp > data[0].timestamp) {
+            ArrayList<app.aaps.core.data.iob.InMemoryGlucoseValue>(data.size + 1).apply {
+                add(latest)
+                addAll(data)
+            }
+        } else {
+            data
+        }
+    }
+
+    private fun effectiveHead(): app.aaps.core.data.iob.InMemoryGlucoseValue? {
+        val bucketedHead = iobCobCalculator.ads.getBucketedDataTableCopy()?.firstOrNull()
+        val latest = iobCobCalculator.ads.latestBg()
+        return if (latest != null && latest.value > 39.0 && (bucketedHead == null || latest.timestamp > bucketedHead.timestamp)) {
+            latest
+        } else {
+            bucketedHead
+        }
+    }
+
+    private fun storeAndReturn(
+        gs: GlucoseStatusAIMI?,
+        features: AimiBgFeatures?,
+        headTimestamp: Long,
+        headValue: Double
+    ): Result {
         val res = Result(gs, features)
         last = res
         lastTs = dateUtil.now()
+        lastHeadTimestamp = headTimestamp
+        lastHeadValue = headValue
         return res
     }
 
     private fun shouldRecompute(allowOldData: Boolean): Boolean {
         if (last == null) return true
+        val head = effectiveHead()
+        if (head != null && (head.timestamp != lastHeadTimestamp || head.recalculated != lastHeadValue)) {
+            return true
+        }
         val staleness = dateUtil.now() - lastTs
         return (!allowOldData) || staleness > Defaults.CACHE_TTL_MS
     }

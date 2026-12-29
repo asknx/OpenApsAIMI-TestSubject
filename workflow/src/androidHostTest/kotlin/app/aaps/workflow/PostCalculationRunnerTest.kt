@@ -87,7 +87,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         whenever(loop.lastBgTriggeredRun).thenReturn(0L)
         val data = dataWith(runLoopAndWidgetPhase = true)
         whenever(workflowChainData.postFor(any(), any())).thenReturn(data)
@@ -108,7 +108,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         // A loop run happened for an older BG, the newest one was never used
         whenever(loop.lastBgTriggeredRun).thenReturn(4000L)
         val data = dataWith(runLoopAndWidgetPhase = true)
@@ -126,7 +126,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         whenever(loop.lastBgTriggeredRun).thenReturn(5000L)
         val data = dataWith(runLoopAndWidgetPhase = true)
         whenever(workflowChainData.postFor(any(), any())).thenReturn(data)
@@ -149,7 +149,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         whenever(loop.lastBgTriggeredRun).thenReturn(4000L)
         whenever(loop.lastRun).thenReturn(Loop.LastRun().apply { lastAPSRun = 1000L })
         whenever(loop.invoke(any(), any(), any())).doSuspendableAnswer { throw CancellationException("replaced") }
@@ -172,7 +172,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         whenever(loop.lastBgTriggeredRun).thenReturn(4000L)
         val lastRun = Loop.LastRun().apply { lastAPSRun = 1000L }
         whenever(loop.lastRun).thenReturn(lastRun)
@@ -200,7 +200,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         whenever(loop.lastBgTriggeredRun).thenReturn(0L)
         val calls = mutableListOf<String>()
         whenever(sceneExpiryCheck.endIfOverdue()).doSuspendableAnswer { calls += "scene" }
@@ -218,7 +218,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
     fun `a client does not end scenes`() = runTest {
         val ads = mock<AutosensDataStore>()
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(null)
+        whenever(ads.actualLatestBg()).thenReturn(null)
         val data = dataWith(runLoopAndWidgetPhase = true)
         whenever(workflowChainData.postFor(any(), any())).thenReturn(data)
 
@@ -236,7 +236,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         val bg = mock<InMemoryGlucoseValue>()
         whenever(bg.timestamp).thenReturn(5000L)
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(bg)
+        whenever(ads.actualLatestBg()).thenReturn(bg)
         whenever(loop.lastBgTriggeredRun).thenReturn(0L)
         val data = dataWith(runLoopAndWidgetPhase = true)
         whenever(workflowChainData.postFor(any(), any())).thenReturn(data)
@@ -251,7 +251,7 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
     fun `full phase skips loop when no actual bg is available`() = runTest {
         val ads = mock<AutosensDataStore>()
         whenever(iobCobCalculator.ads).thenReturn(ads)
-        whenever(ads.actualBg()).thenReturn(null)
+        whenever(ads.actualLatestBg()).thenReturn(null)
         val data = dataWith(runLoopAndWidgetPhase = true)
         whenever(workflowChainData.postFor(any(), any())).thenReturn(data)
 
@@ -260,5 +260,26 @@ class PostCalculationRunnerTest : TestBaseWithProfile() {
         Assertions.assertEquals(WorkOutcome.Success, result)
         verify(loop, never()).invoke(any(), any(), any())
         verify(widgetUpdater).update("WorkFlow")
+    }
+
+    @Test
+    fun `full phase invokes loop on fresh 1-minute reading even when bucketed actualBg is unchanged`() = runTest {
+        val ads = mock<AutosensDataStore>()
+        val bucketed5Min = mock<InMemoryGlucoseValue>()
+        val fresh1Min = mock<InMemoryGlucoseValue>()
+        whenever(bucketed5Min.timestamp).thenReturn(5000L)
+        whenever(fresh1Min.timestamp).thenReturn(65_000L)
+        whenever(iobCobCalculator.ads).thenReturn(ads)
+        whenever(ads.actualBg()).thenReturn(bucketed5Min)
+        whenever(ads.actualLatestBg()).thenReturn(fresh1Min)
+        whenever(loop.lastBgTriggeredRun).thenReturn(5000L)
+        val data = dataWith(runLoopAndWidgetPhase = true)
+        whenever(workflowChainData.postFor(any(), any())).thenReturn(data)
+
+        val result = run()
+
+        Assertions.assertEquals(WorkOutcome.Success, result)
+        verify(loop).lastBgTriggeredRun = 65_000L
+        verify(loop).invoke(any(), any(), any())
     }
 }

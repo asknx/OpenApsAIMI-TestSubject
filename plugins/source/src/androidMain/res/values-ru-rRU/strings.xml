@@ -5,6 +5,8 @@
     <string name="description_source_ns_client">Получать данные гликемии с сайта Nightscout</string>
     <string name="source_xdrip">ГК с xDrip+ </string>
     <string name="description_source_xdrip">Получать значения ГК от xDrip+ и совместимых приложений (Juggluco и т.д.).</string>
+    <string name="source_glucodata_minute">Glucodata (Glucy)</string>
+    <string name="description_source_glucodata_minute">Получать нативный броадкаст glucodata.Minute напрямую от Glucy/JugglucoNG (1-мин и 5-мин датчики).</string>
     <string name="dexcom_app_patched">Самост собран прилож Dexcom</string>
     <string name="description_source_dexcom">Получать данные ГК от \'Самостоятельно собранного приложения Dexcom\'.</string>
     <string name="glimp">Glimp</string>

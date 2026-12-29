@@ -24,6 +24,7 @@ import app.aaps.implementation.receivers.KeepAliveWorker
 import app.aaps.plugins.source.AidexPlugin
 import app.aaps.plugins.source.DexcomInbox
 import app.aaps.plugins.source.GlimpPlugin
+import app.aaps.plugins.source.GlucodataMinutePlugin
 import app.aaps.plugins.source.MM640gPlugin
 import app.aaps.plugins.source.PatchedSiAppPlugin
 import app.aaps.plugins.source.PatchedSinoAppPlugin
@@ -47,6 +48,7 @@ open class DataReceiver : MetroBroadcastReceiver() {
     @Inject lateinit var fabricPrivacy: FabricPrivacy
     @Inject lateinit var workManager: WorkManager
     @Inject lateinit var xdripSourcePlugin: XdripSourcePlugin
+    @Inject lateinit var glucodataMinutePlugin: GlucodataMinutePlugin
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
@@ -66,6 +68,10 @@ open class DataReceiver : MetroBroadcastReceiver() {
             }
 
             Intents.GLUCODATA_MINUTE                  -> {
+                if (::glucodataMinutePlugin.isInitialized && glucodataMinutePlugin.isEnabled()) {
+                    glucodataMinutePlugin.processBroadcast(bundle)
+                    return@processIntent
+                }
                 val bgMgdl = if (bundle.containsKey("glucodata.Minute.mgdl")) {
                     bundle.getInt("glucodata.Minute.mgdl").toDouble()
                 } else if (bundle.containsKey("glucodata.Minute.glucose")) {

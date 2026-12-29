@@ -23,6 +23,7 @@ private val ADVANCED_FILTERING_SENSORS = setOf(
     SourceSensor.LIBRE_2,
     SourceSensor.LIBRE_3,
     SourceSensor.SYAI_TAG,
+    SourceSensor.GLUCODATA_MINUTE,
     SourceSensor.RANDOM,
 )
 

@@ -55,6 +55,7 @@ enum class SourceSensor(val text: String, val aliases: Set<String> = emptySet())
     // "Syai/Ottai App". `Ottai` is only ever read, and is what Juggluco sends.
     SYAI_TAG("Syai Tag", setOf("Ottai", "Syai", "SyaiTag")),
     INSTARA("Instara"),
+    GLUCODATA_MINUTE("GlucodataMinute"),
     RANDOM("Random"),
     UNKNOWN("Unknown"),
 

@@ -42,25 +42,37 @@ class LastBgDataImplTest : TestBaseWithProfile() {
         val bucketedData: MutableList<InMemoryGlucoseValue> = mutableListOf()
         bucketedData.add(InMemoryGlucoseValue(time, 70.0, sourceSensor = SourceSensor.UNKNOWN))
         // no data
-        whenever(autosensDataStore.bucketedData).thenReturn(null)
+        whenever(autosensDataStore.latestBg()).thenReturn(null)
         whenever(persistenceLayer.getLastGlucoseValue()).thenReturn(null)
         assertThat(sut.lastBg()).isNull()
         assertThat(sut.isLow()).isFalse()
         assertThat(sut.isHigh()).isFalse()
 
         // no bucketed but in db
-        whenever(autosensDataStore.bucketedData).thenReturn(null)
+        whenever(autosensDataStore.latestBg()).thenReturn(null)
         whenever(persistenceLayer.getLastGlucoseValue()).thenReturn(glucoseValue)
         assertThat(sut.lastBg()?.value).isEqualTo(200.0)
         assertThat(sut.isLow()).isFalse()
         assertThat(sut.isHigh()).isTrue()
 
-        // in bucketed
-        whenever(autosensDataStore.bucketedData).thenReturn(bucketedData)
+        // in bucketed with same timestamp (5-minute sensor): keeps bucketed value
+        whenever(autosensDataStore.latestBg()).thenReturn(bucketedData.first())
         whenever(persistenceLayer.getLastGlucoseValue()).thenReturn(glucoseValue)
         assertThat(sut.lastBg()?.value).isEqualTo(70.0)
         assertThat(sut.isLow()).isTrue()
         assertThat(sut.isHigh()).isFalse()
+
+        // strictly newer valid DB reading (1-minute sensor before debounce): overrides bucketed
+        val newerDb = glucoseValue.copy(timestamp = time + T.mins(1).msecs(), value = 112.0)
+        whenever(persistenceLayer.getLastGlucoseValue()).thenReturn(newerDb)
+        assertThat(sut.lastBg()?.value).isEqualTo(112.0)
+        assertThat(sut.lastBg()?.timestamp).isEqualTo(time + T.mins(1).msecs())
+
+        // strictly newer invalid DB reading (<= 39 mg/dL): keeps valid bucketed
+        val invalidNewerDb = glucoseValue.copy(timestamp = time + T.mins(2).msecs(), value = 35.0)
+        whenever(persistenceLayer.getLastGlucoseValue()).thenReturn(invalidNewerDb)
+        assertThat(sut.lastBg()?.value).isEqualTo(70.0)
+        assertThat(sut.lastBg()?.timestamp).isEqualTo(time)
     }
 
     @Test

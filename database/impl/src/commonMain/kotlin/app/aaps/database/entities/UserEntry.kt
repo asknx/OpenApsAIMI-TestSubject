@@ -209,6 +209,7 @@ data class UserEntry(
         SiBionic,
         Sino,
         Instara,            // From Instara plugin
+        GlucodataMinute,    // From GlucodataMinutePlugin
         NotificationReader,
         Scene,              //From Scene activation
         Stats,              //From Stat Activity

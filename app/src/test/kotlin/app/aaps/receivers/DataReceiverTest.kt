@@ -51,6 +51,7 @@ class DataReceiverTest : TestBase() {
     @Mock private lateinit var context: Context
     @Mock private lateinit var bundle: Bundle
     @Mock private lateinit var xdripSourcePlugin: app.aaps.plugins.source.XdripSourcePlugin
+    @Mock private lateinit var glucodataMinutePlugin: app.aaps.plugins.source.GlucodataMinutePlugin
 
     @BeforeEach
     fun setUp() {
@@ -61,6 +62,7 @@ class DataReceiverTest : TestBase() {
             it.fabricPrivacy = fabricPrivacy
             it.workManager = workManager
             it.xdripSourcePlugin = xdripSourcePlugin
+            it.glucodataMinutePlugin = glucodataMinutePlugin
         }
     }
 
@@ -93,7 +95,18 @@ class DataReceiverTest : TestBase() {
     }
 
     @Test
+    fun `glucodata Minute routes to GlucodataMinutePlugin when enabled`() {
+        whenever(glucodataMinutePlugin.isEnabled()).thenReturn(true)
+
+        dataReceiver.processIntent(context, createIntent(Intents.GLUCODATA_MINUTE))
+        verify(glucodataMinutePlugin).processBroadcast(eq(bundle))
+        verify(xdripSourcePlugin, never()).processDirectBroadcast(any(), any())
+        verify(dataInbox, never()).putAndEnqueue(any(), any())
+    }
+
+    @Test
     fun `glucodata Minute routes to XdripInbox and triggers processDirectBroadcast`() {
+        whenever(glucodataMinutePlugin.isEnabled()).thenReturn(false)
         whenever(bundle.containsKey("glucodata.Minute.mgdl")).thenReturn(true)
         whenever(bundle.getInt("glucodata.Minute.mgdl")).thenReturn(120)
         whenever(bundle.getLong(eq("glucodata.Minute.Time"), any())).thenReturn(1000L)
@@ -101,6 +114,7 @@ class DataReceiverTest : TestBase() {
         whenever(bundle.getString(eq("glucodata.Minute.SerialNumber"))).thenReturn("Juggluco")
 
         dataReceiver.processIntent(context, createIntent(Intents.GLUCODATA_MINUTE))
+        verify(glucodataMinutePlugin, never()).processBroadcast(any())
         verify(xdripSourcePlugin).processDirectBroadcast(eq(Intents.GLUCODATA_MINUTE), eq(bundle))
         verify(dataInbox).putAndEnqueue(eq(XdripInbox), any())
     }

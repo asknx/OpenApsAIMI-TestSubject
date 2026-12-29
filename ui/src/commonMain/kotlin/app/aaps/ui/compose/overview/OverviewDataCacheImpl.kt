@@ -604,9 +604,15 @@ class OverviewDataCacheImpl(
         staleBgTransitionJob?.cancel()
         staleBgTransitionJob = null
 
-        // Use bucketed (smoothed) data like legacy, with raw DB fallback
-        val lastBg = iobCobCalculator.ads.bucketedData?.firstOrNull()
-        val lastGv = lastBg ?: persistenceLayer.getLastGlucoseValue()?.let { InMemoryGlucoseValue.fromGv(it) }
+        // Use latest valid reading when strictly newer than bucketedData[0] (1-minute sensors),
+        // keeping bucketed (smoothed/calibrated) data when timestamps match (5-minute sensors).
+        val adsBg = iobCobCalculator.ads.latestBg()
+        val dbBg = persistenceLayer.getLastGlucoseValue()
+        val lastGv = if (dbBg != null && dbBg.value > 39.0 && (adsBg == null || dbBg.timestamp > adsBg.timestamp)) {
+            InMemoryGlucoseValue.fromGv(dbBg)
+        } else {
+            adsBg ?: dbBg?.let { InMemoryGlucoseValue.fromGv(it) }
+        }
         if (lastGv == null) {
             _bgInfoFlow.value = null
             return

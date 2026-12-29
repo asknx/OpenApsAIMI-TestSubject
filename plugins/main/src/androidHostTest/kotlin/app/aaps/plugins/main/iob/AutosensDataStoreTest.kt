@@ -2120,4 +2120,64 @@ class AutosensDataStoreTest : TestBaseWithProfile() {
 
         assertThat(autosensDataStore.bucketedData).isEmpty()
     }
+
+    @Test
+    fun latestBgReturnsNewerValidRawReadingWithoutMovingBucketedGrid() {
+        val gridTs = T.mins(44).msecs()
+        val raw1MinTs = T.mins(45).msecs()
+        val bucketed = InMemoryGlucoseValue(gridTs, 108.0, smoothed = 107.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE)
+        autosensDataStore.bucketedData = mutableListOf(bucketed)
+        autosensDataStore.bgReadings = listOf(
+            GV(raw = null, noise = null, timestamp = raw1MinTs, value = 112.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE, trendArrow = TrendArrow.FLAT),
+            GV(raw = null, noise = null, timestamp = gridTs, value = 108.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE, trendArrow = TrendArrow.FLAT)
+        )
+
+        val latest = autosensDataStore.latestBg()
+
+        assertThat(latest?.timestamp).isEqualTo(raw1MinTs)
+        assertThat(latest?.value).isEqualTo(112.0)
+        // Bucketed grid head remains untouched
+        assertThat(autosensDataStore.bucketedData?.firstOrNull()?.timestamp).isEqualTo(gridTs)
+    }
+
+    @Test
+    fun latestBgKeepsBucketedReadingWhenTimestampMatchesOrRawIsInvalid() {
+        val gridTs = T.mins(44).msecs()
+        val bucketed = InMemoryGlucoseValue(gridTs, 108.0, smoothed = 107.5, sourceSensor = SourceSensor.SYAI_TAG)
+        autosensDataStore.bucketedData = mutableListOf(bucketed)
+        autosensDataStore.bgReadings = listOf(
+            GV(raw = null, noise = null, timestamp = gridTs, value = 115.0, sourceSensor = SourceSensor.SYAI_TAG, trendArrow = TrendArrow.FLAT)
+        )
+        // Same timestamp (5-min sensor) -> preserves calibrated/smoothed bucketed value
+        val sameTs = autosensDataStore.latestBg()
+        assertThat(sameTs?.timestamp).isEqualTo(gridTs)
+        assertThat(sameTs?.recalculated).isEqualTo(107.5)
+
+        // Newer invalid reading (<= 39 mg/dL) -> ignored
+        autosensDataStore.bgReadings = listOf(
+            GV(raw = null, noise = null, timestamp = gridTs + T.mins(1).msecs(), value = 35.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE, trendArrow = TrendArrow.FLAT)
+        )
+        val afterInvalid = autosensDataStore.latestBg()
+        assertThat(afterInvalid?.timestamp).isEqualTo(gridTs)
+        assertThat(afterInvalid?.recalculated).isEqualTo(107.5)
+    }
+
+    @Test
+    fun actualLatestBgEnforcesFreshnessWindow() {
+        val now = System.currentTimeMillis()
+        autosensDataStore.bucketedData = mutableListOf(
+            InMemoryGlucoseValue(now - T.mins(10).msecs(), 100.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE)
+        )
+        // Fresh 1-min reading passes freshness check even when bucketedData[0] is > 9 min old
+        autosensDataStore.bgReadings = listOf(
+            GV(raw = null, noise = null, timestamp = now - T.mins(1).msecs(), value = 105.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE, trendArrow = TrendArrow.FLAT)
+        )
+        assertThat(autosensDataStore.actualLatestBg()?.value).isEqualTo(105.0)
+
+        // Stale reading (> 9 min old) returns null
+        autosensDataStore.bgReadings = listOf(
+            GV(raw = null, noise = null, timestamp = now - T.mins(10).msecs(), value = 105.0, sourceSensor = SourceSensor.GLUCODATA_MINUTE, trendArrow = TrendArrow.FLAT)
+        )
+        assertThat(autosensDataStore.actualLatestBg()).isNull()
+    }
 }

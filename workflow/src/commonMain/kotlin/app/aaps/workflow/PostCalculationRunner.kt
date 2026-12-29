@@ -107,7 +107,7 @@ class PostCalculationRunner(
      * for the same BG must not follow.
      */
     private suspend fun invokeLoop() {
-        val glucoseValue = iobCobCalculator.ads.actualBg() ?: return
+        val glucoseValue = iobCobCalculator.ads.actualLatestBg() ?: return
         if (glucoseValue.timestamp <= loop.lastBgTriggeredRun) return
         val previousTrigger = loop.lastBgTriggeredRun
         val decisionBefore = loop.lastRun?.lastAPSRun

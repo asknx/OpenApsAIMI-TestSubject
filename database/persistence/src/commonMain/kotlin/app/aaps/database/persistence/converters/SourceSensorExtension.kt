@@ -33,6 +33,7 @@ fun GlucoseValue.SourceSensor.fromDb(): SourceSensor =
         GlucoseValue.SourceSensor.EVERSENSE         -> SourceSensor.EVERSENSE
         GlucoseValue.SourceSensor.SYAI_TAG          -> SourceSensor.SYAI_TAG
         GlucoseValue.SourceSensor.INSTARA           -> SourceSensor.INSTARA
+        GlucoseValue.SourceSensor.GLUCODATA_MINUTE  -> SourceSensor.GLUCODATA_MINUTE
         GlucoseValue.SourceSensor.RANDOM            -> SourceSensor.RANDOM
         GlucoseValue.SourceSensor.UNKNOWN           -> SourceSensor.UNKNOWN
 
@@ -73,6 +74,7 @@ fun SourceSensor.toDb(): GlucoseValue.SourceSensor =
         SourceSensor.EVERSENSE         -> GlucoseValue.SourceSensor.EVERSENSE
         SourceSensor.SYAI_TAG          -> GlucoseValue.SourceSensor.SYAI_TAG
         SourceSensor.INSTARA           -> GlucoseValue.SourceSensor.INSTARA
+        SourceSensor.GLUCODATA_MINUTE  -> GlucoseValue.SourceSensor.GLUCODATA_MINUTE
         SourceSensor.RANDOM            -> GlucoseValue.SourceSensor.RANDOM
         SourceSensor.UNKNOWN           -> GlucoseValue.SourceSensor.UNKNOWN
 

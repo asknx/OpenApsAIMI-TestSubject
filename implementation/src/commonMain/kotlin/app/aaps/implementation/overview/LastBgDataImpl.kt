@@ -32,9 +32,15 @@ class LastBgDataImpl(
     private val iobCobCalculator: IobCobCalculator
 ) : LastBgData {
 
-    override fun lastBg(): InMemoryGlucoseValue? =
-        iobCobCalculator.ads.bucketedData?.firstOrNull()
-            ?: runBlocking { persistenceLayer.getLastGlucoseValue() }?.let { InMemoryGlucoseValue.fromGv(it) }
+    override fun lastBg(): InMemoryGlucoseValue? {
+        val adsBg = iobCobCalculator.ads.latestBg()
+        val dbBg = runBlocking { persistenceLayer.getLastGlucoseValue() }
+        return if (dbBg != null && dbBg.value > 39.0 && (adsBg == null || dbBg.timestamp > adsBg.timestamp)) {
+            InMemoryGlucoseValue.fromGv(dbBg)
+        } else {
+            adsBg ?: dbBg?.let { InMemoryGlucoseValue.fromGv(it) }
+        }
+    }
 
     override fun isLow(): Boolean =
         lastBg()?.let { lastBg ->

@@ -44,6 +44,7 @@ enum class Sources {
     SiBionic,
     Sino,
     Instara,            // From Instara Plugin
+    GlucodataMinute,    // From GlucodataMinutePlugin
     NotificationReader,
     LocalProfile,       //From LocalProfile plugin
     Loop,               //From Loop plugin

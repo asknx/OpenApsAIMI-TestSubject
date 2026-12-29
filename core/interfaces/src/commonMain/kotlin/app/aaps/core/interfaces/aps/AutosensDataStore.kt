@@ -30,6 +30,18 @@ interface AutosensDataStore {
      * @return InMemoryGlucoseValue or null
      */
     fun actualBg(): InMemoryGlucoseValue?
+
+    /**
+     * Returns the newest valid (>39 mg/dL) raw reading from [bgReadings] when it is strictly newer
+     * than the head of [bucketedData]; otherwise falls back to [lastBg] (preserving calibration and
+     * smoothing on 5-minute sensors without moving the 5-minute autosens grid).
+     */
+    fun latestBg(): InMemoryGlucoseValue?
+
+    /**
+     * Returns [latestBg] if its timestamp is within the last 9 minutes, or null otherwise.
+     */
+    fun actualLatestBg(): InMemoryGlucoseValue?
     fun lastDataTime(dateUtil: DateUtil): String
     fun clone(): AutosensDataStore
     fun getBgReadingsDataTableCopy(): List<GV>

@@ -34,6 +34,12 @@ class SourceSensorExtensionsTest {
     }
 
     @Test
+    fun `glucodata minute supports advanced filtering and skips flat check`() {
+        assertTrue(SourceSensor.GLUCODATA_MINUTE.advancedFilteringSupported())
+        assertFalse(SourceSensor.GLUCODATA_MINUTE.needsFlatBgCheck())
+    }
+
+    @Test
     fun `medtronic does not support advanced filtering`() {
         assertFalse(SourceSensor.MM_600_SERIES.advancedFilteringSupported())
         assertFalse(SourceSensor.MM_SIMPLERA.advancedFilteringSupported())

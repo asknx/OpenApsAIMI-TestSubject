@@ -5,6 +5,8 @@
     <string name="description_source_ns_client">Downloads BG data from Nightscout</string>
     <string name="source_xdrip">xDrip+ BG</string>
     <string name="description_source_xdrip">Receive BG values from xDrip+ and compatible apps (Juggluco etc.).</string>
+    <string name="source_glucodata_minute">Glucodata (Glucy)</string>
+    <string name="description_source_glucodata_minute">Receive native glucodata.Minute broadcasts directly from Glucy/JugglucoNG (1-min and 5-min sensors).</string>
     <string name="dexcom_app_patched">BYODA</string>
     <string name="description_source_dexcom">Receive BG values from the \'Build Your Own Dexcom App\'.</string>
     <string name="glimp">Glimp</string>

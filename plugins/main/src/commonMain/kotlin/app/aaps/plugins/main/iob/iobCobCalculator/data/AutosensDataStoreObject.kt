@@ -169,6 +169,22 @@ class AutosensDataStoreObject : AutosensDataStore {
         return if (lastBg.timestamp > Clock.System.now().toEpochMilliseconds() - T.mins(Constants.OLD_BG_MINUTES).msecs()) lastBg else null
     }
 
+    override fun latestBg(): InMemoryGlucoseValue? =
+        dataLock.withLock {
+            val bucketed = bucketedData?.firstOrNull()
+            val newest = bgReadings.firstOrNull()?.takeIf { it.value > 39.0 }
+            if (newest != null && (bucketed == null || newest.timestamp > bucketed.timestamp)) {
+                InMemoryGlucoseValue.fromGv(newest)
+            } else {
+                bucketed
+            }
+        }
+
+    override fun actualLatestBg(): InMemoryGlucoseValue? {
+        val latest = latestBg() ?: return null
+        return if (latest.timestamp > Clock.System.now().toEpochMilliseconds() - T.mins(Constants.OLD_BG_MINUTES).msecs()) latest else null
+    }
+
     override fun lastDataTime(dateUtil: DateUtil): String =
         dataLock.withLock {
             if (autosensDataTable.size() > 0) dateUtil.dateAndTimeAndSecondsString(autosensDataTable.valueAt(autosensDataTable.size() - 1).time)

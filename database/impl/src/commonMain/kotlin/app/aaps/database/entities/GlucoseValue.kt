@@ -97,6 +97,7 @@ data class GlucoseValue(
         EVERSENSE,
         SYAI_TAG,
         INSTARA,
+        GLUCODATA_MINUTE,
         RANDOM,
         UNKNOWN,
 
