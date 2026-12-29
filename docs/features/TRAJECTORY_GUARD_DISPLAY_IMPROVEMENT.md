@@ -168,9 +168,3 @@ Ces données sont **systématiquement** envoyées à l'Auditor pour enrichir son
 
 **Avant** : Information trajectory absente ou noyée dans 50+ lignes de debug
 **Après** : 1-5 lignes compactes et toujours visibles, avec l'info essentielle
-
----
-
-**Auteur** : Antigravity AI  
-**Date** : 26 janvier 2026  
-**Complexité** : 7/10 (Refactor majeur mais sans changement de logique métier)  

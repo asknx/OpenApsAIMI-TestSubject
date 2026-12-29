@@ -348,7 +348,7 @@ Si API offline, key manquante, timeout, erreur :
 ## Architecture Fichiers
 
 ```
-plugins/aps/src/main/kotlin/app/aaps/plugins/aps/openAPSAIMI/advisor/auditor/
+plugins/aps/src/androidMain/kotlin/app/aaps/plugins/aps/openAPSAIMI/advisor/auditor/
 ├── AuditorDataStructures.kt     # Input/Output data classes
 ├── AuditorPromptBuilder.kt      # Prompt generation avec instructions strictes
 ├── AuditorDataCollector.kt      # Extraction des données AIMI
@@ -356,17 +356,6 @@ plugins/aps/src/main/kotlin/app/aaps/plugins/aps/openAPSAIMI/advisor/auditor/
 ├── DecisionModulator.kt         # Logique de modulation bornée + triggers
 └── AuditorOrchestrator.kt       # Chef d'orchestre principal
 ```
-
----
-
-## Prochaines Étapes
-
-1. ✅ **Architecture créée** (ce que nous venons de faire)
-2. ⏭️ **Intégration dans DetermineBasalAIMI2** (appel de l'orchestrateur)
-3. ⏭️ **UI Préférences** (section AIMI → AI Decision Auditor)
-4. ⏭️ **Tests avec vrais cas** (montées, hypos, stacking...)
-5. ⏭️ **Affinage du prompt** (selon retours terrain)
-6. ⏭️ **Logging & Analytics** (tracer les modulations)
 
 ---
 

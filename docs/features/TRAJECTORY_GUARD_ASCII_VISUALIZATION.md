@@ -171,9 +171,3 @@ Lancez AIMI et observez le rT :
 ---
 
 **Résultat** : Le Trajectory Guard est maintenant **visuellement parlant** et **immédiatement compréhensible** ! 🎨🚀
-
----
-
-**Auteur** : Antigravity AI  
-**Date** : 26 janvier 2026  
-**Complexité** : 4/10 (Ajout de visualisation ASCII)

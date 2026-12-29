@@ -21,7 +21,7 @@ The `wcycle` module (Women's Cycle) implements a bi-phasic hormonal adaptation l
 3.  **Manual Modes (`tryManualModes`):**
     *   Calls `finalizeAndCapSMB(..., ignoreSafety=true)`
     *   -> `applySafetyPrecautions`
-    *   -> **WCycle Applied** (Scaled) -> *proposed patch removes this for Manual*
+    *   -> **WCycle Applied** (Scaled unless `ignoreSafetyConditions=true`)
     *   -> `capSmbDose` (Hard Limits)
     *   *Exit if Applied.*
 4.  **Meal Advisor (`tryMealAdvisor`):**
@@ -56,4 +56,4 @@ The `wcycle` module (Women's Cycle) implements a bi-phasic hormonal adaptation l
 *   **Risk:** Double application of "Dawn Phenomenon" (Basal Profile + WCycle Dawn Boost).
     *   *Mitigation:* User education (Profile should be flat-ish if using WCycle).
 *   **Risk:** Manual Boluses scaled by WCycle.
-    *   *Fix:* See `WCYCLE_LOGGING_PATCH.diff`.
+    *   *Mitigation:* Disable WCycle scaling for explicit Priority 1/2 actions (`ignoreSafetyConditions=true`).
