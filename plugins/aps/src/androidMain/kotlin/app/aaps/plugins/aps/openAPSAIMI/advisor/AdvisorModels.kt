@@ -130,7 +130,8 @@ data class AimiSettingProposal(
     val currentValue: String,
     val proposedValue: String,
     val reason: String,
-    val isEnabledByDefault: Boolean = true
+    val isEnabledByDefault: Boolean = true,
+    val numericValue: Double? = null
 )
 
 data class FullAdvisorProposal(
@@ -143,6 +144,7 @@ data class FullAdvisorProposal(
     val proposedIsf: Double,
     val aimiSettings: List<AimiSettingProposal>,
     val clinicalSummary: String,
+    val sourceProfile: String = "",
     val isMmol: Boolean = false
 )
 

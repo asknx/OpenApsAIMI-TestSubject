@@ -209,7 +209,7 @@ internal class LoadTreatmentsWorkerTest : TestBaseWithProfile() {
     }
 
     @Test
-    fun `error handling returns failure and sets lastOperationError`() = runTest(timeout = 30.seconds) {
+    fun `a network error preserves the work chain and sets lastOperationError`() = runTest(timeout = 30.seconds) {
         whenever(workManager.beginUniqueWork(anyString(), anyOrNull(), anyOrNull<OneTimeWorkRequest>())).thenReturn(workContinuation)
         whenever(workContinuation.then(org.mockito.kotlin.any<OneTimeWorkRequest>())).thenReturn(workContinuation)
         nsClientV3Plugin.nsAndroidClient = nsAndroidClient
@@ -223,8 +223,8 @@ internal class LoadTreatmentsWorkerTest : TestBaseWithProfile() {
 
         val result = sut.doWorkAndLog()
 
-        assertIs<ListenableWorker.Result.Failure>(result)
-        assertThat(result.outputData.getString("Error")).isEqualTo(errorMessage)
+        assertIs<ListenableWorker.Result.Success>(result)
+        assertThat(nsClientV3Plugin.lastLoadedSrvModified.collections.treatments).isEqualTo(0L)
         assertThat(nsClientV3Plugin.lastOperationError).isEqualTo(errorMessage)
     }
 

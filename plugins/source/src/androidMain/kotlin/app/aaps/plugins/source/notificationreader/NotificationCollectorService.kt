@@ -93,23 +93,19 @@ class NotificationCollectorService : NotificationListenerService() {
             return
         }
 
-        aapsLogger.debug(LTag.BGSOURCE, "Extracted texts: $texts")
+
 
         val useMgdl = profileFunction.getUnits() == GlucoseUnit.MGDL
         val result = parser?.extractGlucose(texts, packageName, useMgdl) ?: return
 
-        aapsLogger.debug(LTag.BGSOURCE, "Glucose: ${result.glucoseMgdl} mg/dL from $packageName (${result.sourceSensor}) trend=${result.trendArrow}")
+
 
         val now = System.currentTimeMillis()
+        val readingTimestamp = notification.`when`
+        if (readingTimestamp <= 0L || readingTimestamp - now !in -299_999L..60_000L) return
         if (deduplicator?.process(packageName, now) != true) {
             aapsLogger.debug(LTag.BGSOURCE, "Skipping duplicate notification from $packageName")
             return
-        }
-
-        val readingTimestamp = if (notification.`when` > 0L && kotlin.math.abs(now - notification.`when`) < 300_000L) {
-            notification.`when`
-        } else {
-            now
         }
 
         val gv = GV(

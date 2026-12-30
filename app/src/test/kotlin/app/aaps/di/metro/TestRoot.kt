@@ -2,17 +2,18 @@ package app.aaps.di.metro
 
 import android.content.Context
 import app.aaps.core.interfaces.di.MetroMemberInjector
-import app.aaps.core.interfaces.sharedPreferences.KeyValueStore
+import app.aaps.implementation.maintenance.migration.FileKeyValueStore
 import app.aaps.core.objects.di.CoreObjectsGraph
 import app.aaps.database.di.DatabaseConfig
 import app.aaps.di.ExternalOptionsOverride
 import app.aaps.settingsstore.AndroidStorage
 import dev.zacsweers.metro.createGraphFactory
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.SupervisorJob
 import org.mockito.Answers
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 
 /**
  * There is nothing to stub: the graph builds everything.
@@ -23,17 +24,18 @@ import org.mockito.kotlin.mock
  * and source graph tests live in this module rather than beside their graphs.
  */
 fun testRoot(): AppRootGraph {
-    // The app's store needs the Keystore and real files. A mock answers the way the mocked SharedPreferences
-    // under the old store did.
-    AndroidStorage.useForTests(mock<KeyValueStore>(defaultAnswer = Answers.RETURNS_MOCKS))
-    // A real scope, because a mocked one is not merely inert here. Plugins that Metro builds now touch it
-    // while being constructed - `appScope.coroutineContext[Job]` - and a mock returns a mock Element,
-    // which fails as `ClassCastException ... cannot be cast to Job` from inside the graph. Unconfined so
-    // anything launched runs on the calling thread and no test has to wait for it.
-    val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+    // AndroidStorage keeps the first store for the JVM lifetime, beyond Mockito's per-test cleanup.
+    AndroidStorage.useForTests(FileKeyValueStore())
+    // Graph tests inspect bindings. Keep startup jobs queued so they cannot open the Android DB
+    // or outlive the test on a background dispatcher.
+    val scope = CoroutineScope(StandardTestDispatcher() + SupervisorJob())
+    val context = mock<Context>(defaultAnswer = Answers.RETURNS_MOCKS)
+    // getSystemService(String) has an erased return type. The auditor registers its channel at construction.
+    val notifications = mock<android.app.NotificationManager>()
+    whenever(context.getSystemService(Context.NOTIFICATION_SERVICE)).thenReturn(notifications)
     return createGraphFactory<AppRootGraph.Factory>().create(
         scope,
-        mock<Context>(defaultAnswer = Answers.RETURNS_MOCKS),
+        context,
         // Nothing in a plain-JVM graph test injects members or opens the database, and no test wants a
         // forced external option - these are the inert values for all three.
         mock<MetroMemberInjector>(defaultAnswer = Answers.RETURNS_MOCKS),

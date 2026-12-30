@@ -1,10 +1,13 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.llm.gemini
 
+import app.aaps.core.keys.BooleanNonKey
+import app.aaps.core.keys.LongNonKey
+import app.aaps.core.keys.StringNonKey
 import android.content.Context
 import android.net.Uri
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +28,7 @@ import app.aaps.core.keys.StringKey
 @SingleIn(AppScope::class)
 class GeminiOAuthManager @Inject constructor(
     private val aapsLogger: AAPSLogger,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val context: Context
 ) {
     
@@ -39,21 +42,15 @@ class GeminiOAuthManager @Inject constructor(
         private const val AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
         private const val TOKEN_URL = "https://oauth2.googleapis.com/token"
         
-        // SharedPreferences keys
-        private const val PREF_GEMINI_REFRESH_TOKEN = "gemini_oauth_refresh_token"
-        private const val PREF_GEMINI_ACCESS_TOKEN = "gemini_oauth_access_token"
-        private const val PREF_GEMINI_TOKEN_EXPIRY = "gemini_oauth_token_expiry"
-        private const val PREF_GEMINI_AUTH_STATE = "gemini_oauth_state"
-        private const val PREF_GEMINI_CODE_VERIFIER = "gemini_oauth_code_verifier"
     }
 
     private fun getClientId(): String {
-        val custom = sp.getString(StringKey.AimiGeminiOAuthClientId.key, "")
+        val custom = (preferences.getIfExists(StringKey.AimiGeminiOAuthClientId) ?: "")
         return if (custom.isNotBlank()) custom else DEFAULT_CLIENT_ID
     }
 
     private fun getClientSecret(): String? {
-        val custom = sp.getString(StringKey.AimiGeminiOAuthClientSecret.key, "")
+        val custom = (preferences.getIfExists(StringKey.AimiGeminiOAuthClientSecret) ?: "")
         return if (custom.isNotBlank()) custom else null
     }
     
@@ -63,15 +60,15 @@ class GeminiOAuthManager @Inject constructor(
     private var serverJob: Job? = null
     
     fun hasValidRefreshToken(): Boolean {
-        return sp.getString(PREF_GEMINI_REFRESH_TOKEN, "").isNotBlank()
+        return preferences.get(StringNonKey.AimiGeminiRefresh).isNotBlank()
     }
     
     fun isOAuthEnabled(): Boolean {
-        return sp.getBoolean("gemini_oauth_enabled", false)
+        return preferences.get(BooleanNonKey.AimiGeminiEnabled)
     }
 
     fun setOAuthEnabled(enabled: Boolean) {
-        sp.putBoolean("gemini_oauth_enabled", enabled)
+        preferences.put(BooleanNonKey.AimiGeminiEnabled, enabled)
     }
 
     suspend fun startPKCEAuth(): String {
@@ -80,7 +77,7 @@ class GeminiOAuthManager @Inject constructor(
                 startLocalServer()
                 val codeVerifier = generateCodeVerifier()
                 val codeChallenge = generateCodeChallenge(codeVerifier)
-                sp.putString(PREF_GEMINI_CODE_VERIFIER, codeVerifier)
+                preferences.put(StringNonKey.AimiGeminiVerifier, codeVerifier)
                 val authUrl = buildAuthUrl(codeChallenge)
                 authUrl
             } catch (e: Exception) {
@@ -93,7 +90,7 @@ class GeminiOAuthManager @Inject constructor(
     suspend fun exchangeCodeForTokens(authCode: String): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                val codeVerifier = sp.getString(PREF_GEMINI_CODE_VERIFIER, "")
+                val codeVerifier = preferences.get(StringNonKey.AimiGeminiVerifier)
                 val requestBody = FormBody.Builder()
                     .add("client_id", getClientId())
                     .also { builder ->
@@ -111,10 +108,10 @@ class GeminiOAuthManager @Inject constructor(
                 
                 if (response.isSuccessful) {
                     val json = JSONObject(responseBody)
-                    sp.putString(PREF_GEMINI_REFRESH_TOKEN, json.optString("refresh_token"))
-                    sp.putString(PREF_GEMINI_ACCESS_TOKEN, json.optString("access_token"))
-                    sp.putLong(PREF_GEMINI_TOKEN_EXPIRY, System.currentTimeMillis() + json.optLong("expires_in", 3600) * 1000)
-                    sp.remove(PREF_GEMINI_CODE_VERIFIER)
+                    preferences.put(StringNonKey.AimiGeminiRefresh, json.optString("refresh_token"))
+                    preferences.put(StringNonKey.AimiGeminiAccess, json.optString("access_token"))
+                    preferences.put(LongNonKey.AimiGeminiExpiry, System.currentTimeMillis() + json.optLong("expires_in", 3600) * 1000)
+                    preferences.remove(StringNonKey.AimiGeminiVerifier)
                     setOAuthEnabled(true)
                     return@withContext true
                 }
@@ -128,14 +125,14 @@ class GeminiOAuthManager @Inject constructor(
     
     suspend fun getValidAccessToken(): String? = withContext(Dispatchers.IO) {
         try {
-            val cachedToken = sp.getString(PREF_GEMINI_ACCESS_TOKEN, "")
-            val expiry = sp.getLong(PREF_GEMINI_TOKEN_EXPIRY, 0)
+            val cachedToken = preferences.get(StringNonKey.AimiGeminiAccess)
+            val expiry = preferences.get(LongNonKey.AimiGeminiExpiry)
 
             if (cachedToken.isNotEmpty() && System.currentTimeMillis() < expiry - 300_000) {
                 return@withContext cachedToken
             }
 
-            val refreshToken = sp.getString(PREF_GEMINI_REFRESH_TOKEN, "")
+            val refreshToken = preferences.get(StringNonKey.AimiGeminiRefresh)
             if (refreshToken.isEmpty()) return@withContext null
 
             val requestBody = FormBody.Builder()
@@ -154,8 +151,8 @@ class GeminiOAuthManager @Inject constructor(
             if (response.isSuccessful) {
                 val json = JSONObject(responseBody)
                 val newAccessToken = json.optString("access_token")
-                sp.putString(PREF_GEMINI_ACCESS_TOKEN, newAccessToken)
-                sp.putLong(PREF_GEMINI_TOKEN_EXPIRY, System.currentTimeMillis() + json.optLong("expires_in", 3600) * 1000)
+                preferences.put(StringNonKey.AimiGeminiAccess, newAccessToken)
+                preferences.put(LongNonKey.AimiGeminiExpiry, System.currentTimeMillis() + json.optLong("expires_in", 3600) * 1000)
                 return@withContext newAccessToken
             }
             null
@@ -165,15 +162,15 @@ class GeminiOAuthManager @Inject constructor(
     }
 
     fun getProjectId(): String? {
-        val custom = sp.getString(StringKey.AimiGeminiOAuthProjectId.key, "")
+        val custom = (preferences.getIfExists(StringKey.AimiGeminiOAuthProjectId) ?: "")
         if (custom.isNotEmpty()) return custom
         return null
     }
     
     fun logout() {
-        sp.remove(PREF_GEMINI_REFRESH_TOKEN)
-        sp.remove(PREF_GEMINI_ACCESS_TOKEN)
-        sp.remove(PREF_GEMINI_TOKEN_EXPIRY)
+        preferences.remove(StringNonKey.AimiGeminiRefresh)
+        preferences.remove(StringNonKey.AimiGeminiAccess)
+        preferences.remove(LongNonKey.AimiGeminiExpiry)
         setOAuthEnabled(false)
     }
 
@@ -191,7 +188,7 @@ class GeminiOAuthManager @Inject constructor(
     
     private fun buildAuthUrl(codeChallenge: String): String {
         val state = UUID.randomUUID().toString()
-        sp.putString(PREF_GEMINI_AUTH_STATE, state)
+        preferences.put(StringNonKey.AimiGeminiState, state)
         return Uri.parse(AUTH_URL).buildUpon()
             .appendQueryParameter("client_id", getClientId())
             .appendQueryParameter("redirect_uri", REDIRECT_URI)
@@ -237,7 +234,7 @@ class GeminiOAuthManager @Inject constructor(
                 val code = uri.getQueryParameter("code")
                 val state = uri.getQueryParameter("state")
                 
-                val savedState = sp.getString(PREF_GEMINI_AUTH_STATE, "")
+                val savedState = preferences.get(StringNonKey.AimiGeminiState)
                 aapsLogger.debug(LTag.CORE, "GeminiAuth: Received state: $state, Expected: $savedState")
                 
                 if (code != null && state == savedState) {

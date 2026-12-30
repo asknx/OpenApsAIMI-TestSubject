@@ -111,6 +111,8 @@ class PluginLifetimeWorkScanTest {
     private fun sourceIndex(root: File): Map<String, File> {
         val skip = listOf("/build/", "/src/test", "/src/androidTest", "/src/androidHostTest", "/src/commonTest", "/src/iosTest")
         return root.walkTopDown()
+            // Avoid enumerating entire Gradle output trees that the file filter already excludes.
+            .onEnter { dir -> skip.none { (dir.invariantSeparatorsPath + "/").contains(it) } }
             .filter { it.isFile && it.extension == "kt" }
             .map { it to it.invariantSeparatorsPath }
             .filterNot { (_, path) -> skip.any { path.contains(it) } }
@@ -247,6 +249,27 @@ class PluginLifetimeWorkScanTest {
     private data class Site(val launches: Int, val decision: String)
 
     private val pluginScopeLaunches: Map<String, Site> = mapOf(
+        "GlucodataMinutePlugin.kt#processBroadcast" to Site(
+            1, "One incoming sample. Recheck enablement under the ingestion mutex and let an accepted database write finish."
+        ),
+        "XdripSourcePlugin.kt#directBroadcastReceiver" to Site(
+            1, "One receiver event. Unregister on stop. The shared handler checks enablement before ingestion."
+        ),
+        "XdripSourcePlugin.kt#processDirectBroadcast" to Site(
+            1, "One forwarded event. Use the same handler as the receiver and allow an accepted write to finish."
+        ),
+        "XdripSourcePlugin.kt#onStart" to Site(
+            1, "Poll preference observer. Cancel prefObserverJob on stop and before replacing it."
+        ),
+        "XdripSourcePlugin.kt#startPolling" to Site(
+            1, "Recurring source reads. Cancel pollingJob via stopPolling on stop."
+        ),
+        "OpenAPSAIMIPlugin.kt#onStart" to Site(
+            1, "Physio preference observer. Cancel physioJob when the plugin stops."
+        ),
+        "OpenAPSAIMIPlugin.kt#getPreferenceScreenContent" to Site(
+            2, "Two localized log export actions. A user-requested local export can finish after the plugin stops."
+        ),
         "PumpPluginBase.kt#onStart" to Site(
             1,
             "readStatus after a 6 s delay, guarded by isConfigured(). SAFE, and already cancelled: the job is " +

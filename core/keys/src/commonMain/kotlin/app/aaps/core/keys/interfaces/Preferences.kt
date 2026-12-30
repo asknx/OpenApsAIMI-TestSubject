@@ -701,3 +701,8 @@ fun Preferences.observeEffective(key: BooleanPreferenceKey): Flow<Boolean> =
         observeHardenedMode()
     ) { _, _, _ -> get(key) }
         .distinctUntilChanged()
+
+/** Application entry point for Android components created outside the injection graph. */
+interface PreferencesOwner {
+    val preferences: Preferences
+}

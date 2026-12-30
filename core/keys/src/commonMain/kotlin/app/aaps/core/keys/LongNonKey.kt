@@ -8,6 +8,11 @@ enum class LongNonKey(
     override val exportable: Boolean = true
 ) : LongNonPreferenceKey {
 
+    AimiGeminiExpiry("gemini_oauth_token_expiry", 0L, exportable = false),
+    AimiPhysioUpdated("aimi_physio_last_update_ms", 0L, exportable = false),
+    AimiHealthStepsSynced("aimi_health_connect_last_sync_ms", 0L, exportable = false),
+    AimiGeminiCachedAt("aimi_gemini_cache_ts", 0L, exportable = false),
+
     LocalProfileLastChange("local_profile_last_change", 0L),
 
     BtWatchdogLastBark("bt_watchdog_last", 0L),

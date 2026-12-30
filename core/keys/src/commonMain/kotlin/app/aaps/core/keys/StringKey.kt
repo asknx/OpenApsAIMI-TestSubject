@@ -31,7 +31,8 @@ enum class StringKey(
     override val validator: StringValidator = StringValidator.NONE,
     override val visibility: ElementVisibility = ElementVisibility.ALWAYS,
     override val enabledCondition: PreferenceEnabledCondition = PreferenceEnabledCondition.ALWAYS,
-    override val sync: SyncSpec? = null
+    override val sync: SyncSpec? = null,
+    override val exportable: Boolean = true
 ) : StringPreferenceKey {
 
     GeneralUnits(
@@ -227,7 +228,6 @@ enum class StringKey(
     ),
 
     // AIMI and custom keys
-    GarminRequestKey(key = "garmin_aaps_key", defaultValue = "", title = TextRef.Literal("Garmin AAPS Key")),
     OApsAIMIWCycleTrackingMode(
         key = "key_oaps_aimi_wcycle_tracking_mode",
         defaultValue = "FIXED_28",
@@ -585,7 +585,7 @@ enum class StringKey(
 
     // Gemini OAuth Customization (hidden/deprecated)
     AimiGeminiOAuthClientId("aimi_gemini_oauth_client_id", "", title = TextRef.Literal("AIMI Gemini OAuth Client ID"), visibility = ElementVisibility { false }),
-    AimiGeminiOAuthClientSecret("aimi_gemini_oauth_client_secret", "", title = TextRef.Literal("AIMI Gemini OAuth Client Secret"), visibility = ElementVisibility { false }),
+    AimiGeminiOAuthClientSecret("aimi_gemini_oauth_client_secret", "", exportable = false, isPassword = true, title = TextRef.Literal("AIMI Gemini OAuth Client Secret"), visibility = ElementVisibility { false }),
     AimiGeminiOAuthProjectId("aimi_gemini_oauth_project_id", "", title = TextRef.Literal("AIMI Gemini OAuth Project ID"), visibility = ElementVisibility { false }),
     AimiGeminiOAuthLoginButton("aimi_gemini_oauth_login_button", "", title = TextRef.Literal("AIMI Gemini OAuth Login Button"), visibility = ElementVisibility { false }),
     AimiGeminiOAuthLogoutButton("aimi_gemini_oauth_logout_button", "", title = TextRef.Literal("AIMI Gemini OAuth Logout Button"), visibility = ElementVisibility { false }),

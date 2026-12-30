@@ -1,5 +1,7 @@
 package app.aaps.di.metro
 
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import app.aaps.plugins.constraints.objectives.compose.ObjectivesViewModel
 import app.aaps.plugins.sync.nsclientV3.clientcontrol.compose.AuthorizedClientsViewModel
 import app.aaps.plugins.sync.nsclientV3.clientcontrol.compose.PairWithMasterViewModel
@@ -74,6 +76,18 @@ class ContributedViewModelsTest {
         // screen's state, and the annotation that does that is a single word.
         val root = testRoot()
         val provider = root.viewModelProviders.getValue(ObjectivesViewModel::class)
-        assertThat(provider()).isNotSameInstanceAs(provider())
+        // The graph has no MainApp to populate the store or dispose these two screen scopes.
+        root.pluginStore.plugins = root.contributedPlugins.toSortedMap().values.toList()
+        val first = provider()
+        try {
+            val second = provider()
+            try {
+                assertThat(first).isNotSameInstanceAs(second)
+            } finally {
+                second.viewModelScope.cancel()
+            }
+        } finally {
+            first.viewModelScope.cancel()
+        }
     }
 }

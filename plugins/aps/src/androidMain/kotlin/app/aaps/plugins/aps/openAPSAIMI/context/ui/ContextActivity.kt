@@ -7,7 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.resources.ResourceHelper
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.StringKey
@@ -28,7 +28,7 @@ class ContextActivity : MetroAppCompatActivity() {
 
     @Inject lateinit var contextManager: ContextManager
     @Inject lateinit var contextInfluenceEngine: ContextInfluenceEngine
-    @Inject lateinit var sp: SP
+    @Inject lateinit var preferences: Preferences
     @Inject lateinit var rh: ResourceHelper
     @Inject lateinit var aapsLogger: AAPSLogger
 
@@ -55,13 +55,14 @@ class ContextActivity : MetroAppCompatActivity() {
                     isContextEnabled = isContextEnabled.value,
                     onContextEnabledChange = { enabled ->
                         isContextEnabled.value = enabled
-                        sp.putBoolean(BooleanKey.OApsAIMIContextEnabled.key, enabled)
+                        contextManager.lastImpact = null
+                        preferences.put(BooleanKey.OApsAIMIContextEnabled, enabled)
                         refreshState()
                     },
                     isLLMEnabled = isLLMEnabled.value,
                     onLLMEnabledChange = { enabled ->
                         isLLMEnabled.value = enabled
-                        sp.putBoolean(BooleanKey.OApsAIMIContextLLMEnabled.key, enabled)
+                        preferences.put(BooleanKey.OApsAIMIContextLLMEnabled, enabled)
                     },
                     inputText = inputText.value,
                     onInputTextChange = { inputText.value = it },
@@ -114,46 +115,48 @@ class ContextActivity : MetroAppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        refreshState()
+        refreshJob = lifecycleScope.launch {
+            while (true) {
+                refreshState()
+                clock.value = System.currentTimeMillis()
+                kotlinx.coroutines.delay(15_000L)
+            }
+        }
+    }
+
+    private val clock = mutableStateOf(System.currentTimeMillis())
+    private var refreshJob: kotlinx.coroutines.Job? = null
+
+    override fun onPause() {
+        refreshJob?.cancel()
+        super.onPause()
     }
 
     private fun refreshState() {
         val now = System.currentTimeMillis()
-        activeIntents.value = contextManager.getAllIntents().toList()
-        isContextEnabled.value = sp.getBoolean(BooleanKey.OApsAIMIContextEnabled.key, false)
-        isLLMEnabled.value = sp.getBoolean(BooleanKey.OApsAIMIContextLLMEnabled.key, false)
-
         val snapshot = contextManager.getSnapshot(now)
-        impactSummary.value = if (snapshot.intentCount > 0) {
-            val modeStr = sp.getString(StringKey.ContextMode.key, "BALANCED")
-            val mode = when (modeStr) {
-                "CONSERVATIVE" -> ContextMode.CONSERVATIVE
-                "AGGRESSIVE" -> ContextMode.AGGRESSIVE
-                else -> ContextMode.BALANCED
-            }
-            val activityTarget = sp.getDouble(
-                DoubleKey.AimiContextActivityTargetMgDl.key,
-                DoubleKey.AimiContextActivityTargetMgDl.defaultValue
+        activeIntents.value = contextManager.getAllIntents().toList()
+        isContextEnabled.value = preferences.get(BooleanKey.OApsAIMIContextEnabled)
+        isLLMEnabled.value = preferences.get(BooleanKey.OApsAIMIContextLLMEnabled)
+        val impact = contextManager.lastImpact?.takeIf {
+            isContextEnabled.value && snapshot.intentCount > 0 &&
+                it.snapshot.activeIntents.toSet() == snapshot.activeIntents.toSet()
+        }
+        val onlyInfo = snapshot.activeIntents.all {
+            it is ContextIntent.Travel || it is ContextIntent.MenstrualCycle || it is ContextIntent.Custom
+        }
+        impactSummary.value = when {
+            !isContextEnabled.value || snapshot.intentCount == 0 -> null
+            onlyInfo -> ContextImpactSummary(true, 0, 0, false, null, "")
+            impact == null -> null
+            else -> ContextImpactSummary(
+                informationalOnly = false,
+                smbDeltaPercent = if (impact.smbPaused) -100 else impact.influence.smbDeltaPercent,
+                extraIntervalMin = impact.intervalAdded,
+                preferBasal = impact.smbPaused,
+                targetOverrideMgDl = impact.influence.targetOverrideMgDl,
+                modeName = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(impact.snapshot.timestampMs))
             )
-            // Preview baseline uses neutral BG/IOB/COB so the user sees the configured policy bounds
-            val influence = contextInfluenceEngine.computeInfluence(
-                snapshot = snapshot,
-                currentBG = 120.0,
-                iob = 0.0,
-                cob = 0.0,
-                mode = mode,
-                configuredActivityTargetMgDl = activityTarget
-            )
-            ContextImpactSummary(
-                informationalOnly = influence.informationalOnly,
-                smbDeltaPercent = influence.smbDeltaPercent,
-                extraIntervalMin = influence.extraIntervalMin,
-                preferBasal = influence.preferBasal,
-                targetOverrideMgDl = influence.targetOverrideMgDl,
-                modeName = mode.name
-            )
-        } else {
-            null
         }
     }
 
@@ -173,8 +176,8 @@ class ContextActivity : MetroAppCompatActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
-                    val isLLM = sp.getBoolean(BooleanKey.OApsAIMIContextLLMEnabled.key, false)
-                    val provider = sp.getString(StringKey.AimiAdvisorProvider.key, "GEMINI")
+                    val isLLM = preferences.get(BooleanKey.OApsAIMIContextLLMEnabled)
+                    val provider = (preferences.getIfExists(StringKey.AimiAdvisorProvider) ?: "GEMINI")
                     val llmErr = contextManager.getLastLLMError()
 
                     parseFailureMessage.value = if (isLLM) {
@@ -189,7 +192,7 @@ class ContextActivity : MetroAppCompatActivity() {
                 }
                 refreshState()
             } catch (e: Exception) {
-                Toast.makeText(this@ContextActivity, e.message ?: "Error", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@ContextActivity, e.message ?: getString(R.string.aimi_invalid_fields), Toast.LENGTH_LONG).show()
             } finally {
                 isParsing.value = false
             }
@@ -207,7 +210,7 @@ class ContextActivity : MetroAppCompatActivity() {
                 ).show()
                 refreshState()
             } catch (e: Exception) {
-                Toast.makeText(this@ContextActivity, e.message ?: "Error", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@ContextActivity, e.message ?: getString(R.string.aimi_invalid_fields), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -226,8 +229,7 @@ class ContextActivity : MetroAppCompatActivity() {
     }
 
     private fun getTimeRemaining(intent: ContextIntent): String {
-        val now = System.currentTimeMillis()
-        val remaining = (intent.endTimeMs - now) / 1000 / 60
+        val remaining = (intent.endTimeMs - clock.value + 59_999L) / 60_000L
         return when {
             remaining <= 0 -> getString(R.string.aimi_ctx_expired)
             remaining < 60 -> getString(R.string.aimi_ctx_min_left, remaining.toInt())
@@ -235,21 +237,45 @@ class ContextActivity : MetroAppCompatActivity() {
         }
     }
 
+    private fun label(name: String): String = when (name) {
+        "LOW" -> getString(R.string.aimi_enum_low)
+        "MEDIUM" -> getString(R.string.aimi_enum_medium)
+        "HIGH" -> getString(R.string.aimi_enum_high)
+        "EXTREME" -> getString(R.string.aimi_enum_extreme)
+        "CARDIO" -> getString(R.string.aimi_enum_cardio)
+        "STRENGTH" -> getString(R.string.aimi_enum_strength)
+        "YOGA" -> getString(R.string.aimi_enum_yoga)
+        "SPORT_INTENSE" -> getString(R.string.aimi_enum_sport_intense)
+        "WALKING" -> getString(R.string.aimi_enum_walking)
+        "GENERAL" -> getString(R.string.aimi_enum_general)
+        "GASTRO" -> getString(R.string.aimi_enum_gastro)
+        "INFECTION" -> getString(R.string.aimi_enum_infection)
+        "STRESS_CHRONIC" -> getString(R.string.aimi_enum_stress_chronic)
+        "EMOTIONAL" -> getString(R.string.aimi_enum_emotional)
+        "WORK" -> getString(R.string.aimi_enum_work)
+        "EXAM" -> getString(R.string.aimi_enum_exam)
+        "FOLLICULAR" -> getString(R.string.aimi_enum_follicular)
+        "OVULATION" -> getString(R.string.aimi_enum_ovulation)
+        "LUTEAL" -> getString(R.string.aimi_enum_luteal)
+        "MENSTRUATION" -> getString(R.string.aimi_enum_menstruation)
+        else -> name
+    }
+
     private fun getDisplayString(intent: ContextIntent): String = when (intent) {
         is ContextIntent.Activity ->
-            "🏃 " + getString(R.string.aimi_ctx_label_activity, intent.activityType.name, intent.intensity.name)
+            "🏃 " + getString(R.string.aimi_ctx_label_activity, label(intent.activityType.name), label(intent.intensity.name))
         is ContextIntent.Illness ->
-            "🤒 " + getString(R.string.aimi_ctx_label_illness, intent.symptomType.name, intent.intensity.name)
+            "🤒 " + getString(R.string.aimi_ctx_label_illness, label(intent.symptomType.name), label(intent.intensity.name))
         is ContextIntent.Stress ->
-            "😰 " + getString(R.string.aimi_ctx_label_stress, intent.stressType.name, intent.intensity.name)
+            "😰 " + getString(R.string.aimi_ctx_label_stress, label(intent.stressType.name), label(intent.intensity.name))
         is ContextIntent.UnannouncedMealRisk ->
-            "🍕 " + getString(R.string.aimi_ctx_label_meal_risk, intent.intensity.name)
+            "🍕 " + getString(R.string.aimi_ctx_label_meal_risk, label(intent.intensity.name))
         is ContextIntent.Alcohol ->
-            "🍷 " + getString(R.string.aimi_ctx_label_alcohol, intent.units, intent.intensity.name)
+            "🍷 " + getString(R.string.aimi_ctx_label_alcohol, intent.units, label(intent.intensity.name))
         is ContextIntent.Travel ->
-            "✈️ " + getString(R.string.aimi_ctx_label_travel, intent.intensity.name)
+            "✈️ " + getString(R.string.aimi_ctx_label_travel, label(intent.intensity.name))
         is ContextIntent.MenstrualCycle ->
-            "🔄 " + getString(R.string.aimi_ctx_label_cycle, intent.phase.name)
+            "🔄 " + getString(R.string.aimi_ctx_label_cycle, label(intent.phase.name))
         is ContextIntent.Custom ->
             "📝 " + getString(R.string.aimi_ctx_label_custom, intent.description)
     }

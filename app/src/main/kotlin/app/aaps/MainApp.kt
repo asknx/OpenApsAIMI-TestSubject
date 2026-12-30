@@ -1,5 +1,6 @@
 package app.aaps
 
+import app.aaps.core.keys.interfaces.PreferencesOwner
 import android.app.Application
 import android.app.LocaleManager
 import android.bluetooth.BluetoothDevice
@@ -99,7 +100,7 @@ import android.content.res.Configuration as ResourcesConfiguration
 import app.aaps.core.interfaces.R as InterfacesR
 import app.aaps.core.ui.R as CoreUiR
 
-class MainApp : Application(), MetroMemberInjector, MetroViewModelFactoryOwner, Configuration.Provider {
+class MainApp : Application(), PreferencesOwner, MetroMemberInjector, MetroViewModelFactoryOwner, Configuration.Provider {
 
     companion object {
 
@@ -151,7 +152,7 @@ class MainApp : Application(), MetroMemberInjector, MetroViewModelFactoryOwner, 
     private val aapsLogger get() = metroGraphs.aapsLogger
     private val versionCheckersUtils get() = metroGraphs.versionCheckerUtils
     private val sp get() = metroGraphs.keyValueStore
-    private val preferences get() = metroGraphs.preferences
+    override val preferences get() = metroGraphs.preferences
     private val config get() = metroGraphs.config
     private val configBuilder get() = metroGraphs.configBuilder
     private val plugins get() = metroGraphs.allPlugins(aapsLogger)

@@ -125,7 +125,7 @@ class AimiAdvisorService {
             override fun warn(className: String, methodName: String, lineNumber: Int, tag: app.aaps.core.interfaces.logging.LTag, message: String) {}
             override fun error(className: String, methodName: String, lineNumber: Int, tag: app.aaps.core.interfaces.logging.LTag, message: String) {}
         })
-        
+
         // Register core and sub-modules
         this.pluginManager.register(StableControlPlugin())
         this.pluginManager.register(SafetyAggressionPlugin())
@@ -140,17 +140,17 @@ class AimiAdvisorService {
         val score = computeGlobalScore(context.metrics)
         val severity = classifySeverity(score)
         val recommendations = generateRecommendations(context, history).toMutableList()
-        
+
         // PKPD Analysis - now returns AimiRecommendation
         val pkpdSuggestions = PkpdAdvisor().analysePkpd(context.metrics, context.pkpdPrefs, rh!!)
-        
+
         // Filter PKPD suggestions based on history (48h cooldown)
         pkpdSuggestions.forEach { rec ->
             if (shouldShowRecommendation(rec, history)) {
                 recommendations.add(rec)
             }
         }
-        
+
         return AdvisorReport(
             generatedAt = System.currentTimeMillis(),
             metrics = context.metrics,
@@ -176,10 +176,10 @@ class AimiAdvisorService {
         // 2. Snapshot Profile
         val profile = runBlocking { profileFunction.getProfile() }
         val profileSnapshot = if (profile != null) {
-            val totalBasalCalc = (0 until 24).sumOf { h -> profile.getBasal((h * 3600).toLong()) }
-            
+            val totalBasalCalc = (0 until 24).sumOf { h -> profile.getBasalTimeFromMidnight(h * 3600) }
+
             AimiProfileSnapshot(
-                nightBasal = profile.getBasal(0L), // 00:00 basal
+                nightBasal = profile.getBasalTimeFromMidnight(0), // 00:00 basal
                 icRatio = calculateWeightedAverage(profile.getIcsValues()),
                 isf = calculateWeightedAverage(profile.getIsfsMgdlValues()),
                 targetBg = calculateWeightedAverage(profile.getSingleTargetsMgdl()),
@@ -210,7 +210,7 @@ class AimiAdvisorService {
             autodriveMaxBasal = preferences.get(DoubleKey.autodriveMaxBasal),
             allToggles = aimiToggles
         )
-        
+
         // 4. Snapshot PKPD Preferences
         val pkpdSnapshot = PkpdPrefsSnapshot(
             pkpdEnabled = preferences.get(BooleanKey.OApsAIMIPkpdEnabled),
@@ -236,22 +236,22 @@ class AimiAdvisorService {
 
     private fun calculateWeightedAverage(values: Array<app.aaps.core.interfaces.profile.Profile.ProfileValue>): Double {
         if (values.isEmpty()) return 0.0
-        
+
         var totalWeightedValue = 0.0
         var totalDuration = 0
-        
+
         // Sort by time just in case
         val sorted = values.sortedBy { it.timeAsSeconds }
-        
+
         for (i in sorted.indices) {
             val start = sorted[i].timeAsSeconds
             val end = if (i < sorted.size - 1) sorted[i + 1].timeAsSeconds else 24 * 3600
             val duration = end - start
-            
+
             totalWeightedValue += sorted[i].value * duration
             totalDuration += duration
         }
-        
+
         return if (totalDuration > 0) totalWeightedValue / totalDuration else 0.0
     }
 
@@ -347,9 +347,9 @@ class AimiAdvisorService {
 
             val totalCount = values.size.toDouble()
             val tirVeryLow = values.count { it < 54.0 } / totalCount
-            val tirLow = values.count { it in 54.0..69.99 } / totalCount
+            val tirLow = values.count { it >= 54.0 && it < 70.0 } / totalCount
             val tirInRange = values.count { it in 70.0..180.0 } / totalCount
-            val tirHigh = values.count { it in 180.01..250.0 } / totalCount
+            val tirHigh = values.count { it > 180.0 && it <= 250.0 } / totalCount
             val tirVeryHigh = values.count { it > 250.0 } / totalCount
             val tir70_140 = values.count { it in 70.0..140.0 } / totalCount
 
@@ -427,12 +427,12 @@ class AimiAdvisorService {
             runBlocking { it.getBgReadingsDataFromTimeToTime(fromTime, now, ascending = true) }
         } ?: emptyList()
 
-        val validReadings = rawReadings.filter { it.value > 20.0 }
+        val validReadings = rawReadings.filter { it.isValid && it.value.isFinite() && it.value > 20.0 && it.timestamp <= now }
         val values = validReadings.map { it.value }
 
         // Real TDD
-        var tdd = 45.0
-        var basalPercent = 0.50
+        var tdd = 0.0
+        var basalPercent = 0.0
         var todayTdd: Double? = null
         if (tddCalculator != null) {
             try {
@@ -451,24 +451,7 @@ class AimiAdvisorService {
 
         val therapyStats = collectTherapyStats(days)
 
-        if (values.isEmpty()) {
-            return AdvisorMetrics(
-                periodLabel = "Last $days days",
-                tirVeryLow = 0.01,
-                tirLow = 0.04,
-                tirInRange = 0.65,
-                tirHigh = 0.25,
-                tirVeryHigh = 0.05,
-                meanBg = 160.0,
-                gmi = 3.31 + (0.02392 * 160.0),
-                tdd = tdd,
-                basalPercent = basalPercent,
-                unitsStr = unitsStr,
-                isMmol = isMmol,
-                todayTdd = todayTdd,
-                therapyStats = therapyStats
-            )
-        }
+        check(values.isNotEmpty()) { "No glucose data for this period" }
 
         val jm = calculateJugglucoMetrics(values)
         val totalCount = jm.totalCount
@@ -505,7 +488,7 @@ class AimiAdvisorService {
             val hour = cal.get(Calendar.HOUR_OF_DAY)
             hourlyBins[hour].add(r.value)
         }
-        val hourlyAgp = (0..23).map { h ->
+        val hourlyAgp = (0..23).mapNotNull { h ->
             val bValues = hourlyBins[h].sorted()
             if (bValues.isNotEmpty()) {
                 AgpHourStats(
@@ -517,7 +500,7 @@ class AimiAdvisorService {
                     p90 = bValues[(bValues.size * 0.90).toInt().coerceIn(0, bValues.size - 1)]
                 )
             } else {
-                AgpHourStats(h, meanBg, meanBg * 0.7, meanBg * 0.85, meanBg * 1.15, meanBg * 1.3)
+                null
             }
         }
 
@@ -710,13 +693,14 @@ class AimiAdvisorService {
                 val dinnerPeaks = mutableListOf<Double>()
                 val prebolusList = mutableListOf<Int>()
 
-                val meals = carbs.map { carb ->
+                val meals = carbs.mapNotNull { carb ->
                     val startTime = carb.timestamp
                     val endTime2h = startTime + (2 * 3600 * 1000L)
                     val endTime3h = startTime + (3 * 3600 * 1000L)
                     val endTime4h = startTime + (4 * 3600 * 1000L)
 
-                    val relevantBoluses = boluses.filter { it.timestamp in (startTime - 45 * 60000L)..endTime2h }
+                    if (endTime4h > now || !carb.isValid) return@mapNotNull null
+                val relevantBoluses = boluses.filter { it.timestamp in (startTime - 45 * 60000L)..endTime2h }
                     val insulinIn2h = relevantBoluses.sumOf { it.amount }
 
                     val preBolus = boluses
@@ -728,13 +712,14 @@ class AimiAdvisorService {
                     } else if (preBolus != null) {
                         -((preBolus.timestamp - startTime) / 60000).toInt()
                     } else 0
-                    prebolusList.add(prebolusMin)
+
 
                     val bgReadings = persistenceLayer.getBgReadingsDataFromTimeToTime(startTime - 15 * 60000L, endTime4h, true)
-                    val bgStart = bgReadings.firstOrNull()?.value ?: 100.0
-                    val bgMax2h = bgReadings.filter { it.timestamp in startTime..endTime2h }.maxByOrNull { it.value }?.value ?: bgStart
+                    val bgStart = bgReadings.lastOrNull { it.timestamp <= startTime }?.value ?: return@mapNotNull null
+                    val bgMax2h = bgReadings.filter { it.timestamp in startTime..endTime2h }.maxByOrNull { it.value }?.value ?: return@mapNotNull null
                     val bgEnd3h = bgReadings.filter { it.timestamp in (startTime + 2 * 3600000L)..endTime3h }.lastOrNull()?.value ?: bgMax2h
-                    val bgEnd4h = bgReadings.lastOrNull()?.value ?: bgEnd3h
+                    val bgEnd4h = bgReadings.lastOrNull { it.timestamp >= endTime3h }?.value ?: return@mapNotNull null
+                if (preBolus != null) prebolusList.add(prebolusMin)
                     val deltaPeak = (bgMax2h - bgStart).coerceAtLeast(0.0)
 
                     cal.timeInMillis = startTime
@@ -793,7 +778,7 @@ class AimiAdvisorService {
         val tirScore = m.tir70_180 * 10.0
         val hypoScore = (1.0 - (m.timeBelow70 * 5).coerceAtMost(1.0)) * 10.0
         val hyperScore = (1.0 - m.timeAbove180) * 10.0
-        
+
         return (tirScore * 0.5) + (hypoScore * 0.3) + (hyperScore * 0.2)
     }
 
@@ -930,10 +915,10 @@ class AimiAdvisorService {
      */
     fun applyProfileRecommendations(recs: List<AimiRecommendation>) {
         if (persistenceLayer == null || profileFunction == null || preferences == null) return
-        
+
         val actions = recs.mapNotNull { it.action }
         val profileActions = actions.filter { it.domain in listOf(AimiDomain.Profile, AimiDomain.Basal, AimiDomain.Isf, AimiDomain.Target) }
-        
+
         if (profileActions.isNotEmpty()) {
             createNewAdvisorProfile(profileActions)
         }
@@ -944,15 +929,15 @@ class AimiAdvisorService {
      */
     fun applySettingRecommendations(recs: List<AimiRecommendation>) {
         if (preferences == null) return
-        
+
         val actions = recs.mapNotNull { it.action }
         val prefActions = actions.filterIsInstance<AimiAction.PreferenceUpdate>()
-        
+
         prefActions.forEach { update ->
             try {
                 val key = update.key
                 val value = update.newValue
-                
+
                 when (key) {
                     is BooleanKey -> preferences.put(key, value as Boolean)
                     is DoubleKey -> preferences.put(key, value as Double)
@@ -960,13 +945,13 @@ class AimiAdvisorService {
                     is StringKey -> preferences.put(key, value as String)
                     is UnitDoubleKey -> preferences.put(key, value as Double)
                 }
-                
+
                 aapsLogger?.info(app.aaps.core.interfaces.logging.LTag.APS, "Applied Preference Update: ${update.key.key} -> ${update.newValue}")
             } catch (e: Exception) {
                 aapsLogger?.error(app.aaps.core.interfaces.logging.LTag.APS, "Failed update: ${update.key.key}", e)
             }
         }
-        
+
         // Preferences are updated directly; PreferencesImpl emits changes via StateFlows
     }
 
@@ -983,9 +968,9 @@ class AimiAdvisorService {
         val currentProfile = profileFunction?.let { runBlocking { it.getProfile() } } ?: return
         val effectiveDateUtil = dateUtil ?: return
         val date = effectiveDateUtil.now()
-        
+
         val name = "Advisor " + SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(date))
-        
+
         // Mock non-preference keys to avoid dependency cycle
         val amountKey = object : IntNonPreferenceKey {
             override val key: String = "LocalProfile_profiles"
@@ -994,7 +979,7 @@ class AimiAdvisorService {
         }
         val amount = preferences?.get(amountKey) ?: 0
         val index = amount
-        
+
         val profileJson = currentProfile.toPureNsJson(effectiveDateUtil)
 
         // Use anonymous interface implementations to avoid dependency on :plugins:main
@@ -1009,7 +994,7 @@ class AimiAdvisorService {
             put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_targethigh_"; override val format = "%d"; override val defaultValue = "[]"; override val exportable = true }, index, value = (profileJson["target_high"] ?: "[]").toString())
             put(object : BooleanComposedNonPreferenceKey { override val key = "LocalProfile_mgdl_"; override val format = "%d"; override val defaultValue = true; override val exportable = true }, index, value = currentProfile.units == GlucoseUnit.MGDL)
         }
-        
+
         runBlocking {
             profileFunction.createProfileSwitch(
                 durationInMinutes = 0,
@@ -1021,7 +1006,7 @@ class AimiAdvisorService {
                 listValues = emptyList()
             )
         }
-        
+
         rxBus?.send(EventProfileChangeRequested())
     }
 
@@ -1045,14 +1030,14 @@ class AimiAdvisorService {
 
     suspend fun generatePlainTextAnalysis(context: AdvisorContext, report: AdvisorReport): String {
         val sb = StringBuilder()
-        
+
         // 1. Try AI Analysis (Strategic Coaching)
         val aiAnalysis = auditorAIService?.let { service ->
             val prompt = app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.TherapyPromptBuilder.buildAnalysisPrompt(context, report)
             val provider = service.getProvider()
             service.getChatCompletion(prompt, provider, useHighPerf = false)
         }
-        
+
         if (!aiAnalysis.isNullOrBlank()) {
             sb.append(aiAnalysis).append("\n\n---\n")
         }
@@ -1083,17 +1068,20 @@ class AimiAdvisorService {
         val metrics = calculateMetrics(periodDays)
         val profile = profileFunction?.let { runBlocking { it.getProfile() } }
         val isMmol = metrics.isMmol
-        val currentIc = profile?.getIc() ?: 10.0
-        val isfMgdl = profile?.getProfileIsfMgdl() ?: 40.0
+        checkNotNull(profile) { "Profile unavailable" }
+        val currentIc = profile.getIc()
+        val isfMgdl = profile.getProfileIsfMgdl()
+        require(currentIc.isFinite() && currentIc > 0 && isfMgdl.isFinite() && isfMgdl > 0)
         val currentIsf = if (isMmol) isfMgdl / 18.01559 else isfMgdl
 
         val hourlyProposals = (0..23).map { hour ->
-            val curRate = profile?.getBasal((hour * 3600).toLong()) ?: 1.0
-            val agpStat = metrics.hourlyAgp.getOrNull(hour)
+            val curRate = profile.getBasalTimeFromMidnight(hour * 3600)
+            val agpStat = metrics.hourlyAgp.firstOrNull { it.hour == hour }
             val median = agpStat?.median ?: metrics.meanBg
 
             val factor = when {
-                agpStat != null && agpStat.p10 < 70.0 -> 0.90
+                agpStat == null -> 1.0
+                agpStat.p10 < 70.0 -> 0.90
                 median < 85.0 -> 0.92
                 median > 180.0 -> 1.08
                 median > 150.0 -> 1.04
@@ -1101,6 +1089,7 @@ class AimiAdvisorService {
             }
             val proposed = (curRate * factor).coerceIn(curRate * 0.85, curRate * 1.15)
             val reason = when {
+                agpStat == null -> "No observations"
                 factor < 1.0 -> "Hypo risk in hour $hour (P10 < 70)"
                 factor > 1.0 -> "Elevated median (${if (isMmol) "%.1f".format(median / 18.01559) else "%.0f".format(median)} ${metrics.unitsStr})"
                 else -> "Median in target range"
@@ -1108,9 +1097,9 @@ class AimiAdvisorService {
             HourlyBasalProposal(hour, curRate, proposed, median, reason)
         }
 
-        val mealSuccess = metrics.therapyStats?.mealSuccessRate ?: 70.0
+        val mealSuccess = metrics.therapyStats?.takeIf { it.meals.isNotEmpty() }?.mealSuccessRate
         val avgPeak = metrics.therapyStats?.meals?.map { it.bgMax2h }?.average() ?: metrics.meanBg
-        val proposedIc = if (mealSuccess < 50.0 && avgPeak > 180.0) {
+        val proposedIc = if (mealSuccess != null && mealSuccess < 50.0 && avgPeak > 180.0) {
             (currentIc * 0.92).coerceAtLeast(currentIc * 0.85)
         } else if (metrics.timeBelow70 > 0.05) {
             (currentIc * 1.08).coerceAtMost(currentIc * 1.15)
@@ -1130,26 +1119,30 @@ class AimiAdvisorService {
         if (preferences != null) {
             val curLunch = preferences.get(DoubleKey.OApsAIMILunchFactor)
             val lunchPeak = metrics.therapyStats?.lunchAvgPeak ?: 160.0
-            if (lunchPeak > 180.0) {
+            if (lunchPeak > 180.0 && curLunch < 1.8) {
+                val proposed = java.math.BigDecimal.valueOf((curLunch * 1.1).coerceAtMost(1.8)).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
                 aimiSettings.add(
                     AimiSettingProposal(
                         prefKey = DoubleKey.OApsAIMILunchFactor.key,
                         title = "Lunch Factor",
                         currentValue = "%.2f".format(curLunch),
-                        proposedValue = "%.2f".format((curLunch * 1.1).coerceAtMost(1.8)),
+                        numericValue = proposed,
+                        proposedValue = "%.2f".format(proposed),
                         reason = "Lunch postprandial peak is elevated (${if (isMmol) "%.1f".format(lunchPeak / 18.01559) else "%.0f".format(lunchPeak)} ${metrics.unitsStr})"
                     )
                 )
             }
 
             val curMaxSmb = preferences.get(DoubleKey.OApsAIMIMaxSMB)
-            if (metrics.timeBelow54 > 0.01) {
+            if (metrics.timeBelow54 > 0.01 && curMaxSmb > 0.5) {
+                val proposed = java.math.BigDecimal.valueOf((curMaxSmb * 0.85).coerceAtLeast(0.5)).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
                 aimiSettings.add(
                     AimiSettingProposal(
                         prefKey = DoubleKey.OApsAIMIMaxSMB.key,
                         title = "Max SMB",
                         currentValue = "%.2f U".format(curMaxSmb),
-                        proposedValue = "%.2f U".format((curMaxSmb * 0.85).coerceAtLeast(0.5)),
+                        numericValue = proposed,
+                        proposedValue = "%.2f U".format(proposed),
                         reason = "Severe hypo pressure detected (TIR <54 = %.1f%%)".format(metrics.timeBelow54 * 100)
                     )
                 )
@@ -1170,7 +1163,7 @@ class AimiAdvisorService {
         }
 
         val clinicalSummary = "AGP Median: ${if (isMmol) "%.1f".format(metrics.medianBg / 18.01559) else "%.0f".format(metrics.medianBg)} ${metrics.unitsStr}, " +
-            "CV: %.1f%%, GRI: %.0f (%s), Success Rate: %.0f%%".format(metrics.cvPct, metrics.gri, metrics.griZone, mealSuccess)
+            "CV: %.1f%%, GRI: %.0f (%s), Success Rate: %s".format(metrics.cvPct, metrics.gri, metrics.griZone, mealSuccess?.let { "%.0f%%".format(it) } ?: "—")
 
         return FullAdvisorProposal(
             generatedAt = System.currentTimeMillis(),
@@ -1182,98 +1175,74 @@ class AimiAdvisorService {
             proposedIsf = proposedIsf,
             aimiSettings = aimiSettings,
             clinicalSummary = clinicalSummary,
+            sourceProfile = profile.toPureNsJson(checkNotNull(dateUtil)).toString(),
             isMmol = isMmol
         )
     }
 
-    fun createAndActivateAimiProfile(
+    fun applySelectedSettings(proposal: FullAdvisorProposal, checked: Map<String, Boolean>) {
+        val prefs = checkNotNull(preferences)
+        proposal.aimiSettings.filter { checked[it.prefKey] == true }.forEach { setting ->
+            when (setting.prefKey) {
+                BooleanKey.OApsAIMIPkpdEnabled.key -> prefs.put(BooleanKey.OApsAIMIPkpdEnabled, true)
+                DoubleKey.OApsAIMILunchFactor.key, DoubleKey.OApsAIMIMaxSMB.key -> {
+                    val key = if (setting.prefKey == DoubleKey.OApsAIMILunchFactor.key)
+                        DoubleKey.OApsAIMILunchFactor else DoubleKey.OApsAIMIMaxSMB
+                    val value = checkNotNull(setting.numericValue)
+                    require(value.isFinite() && value in key.min..key.max)
+                    val current = prefs.get(key)
+                    check(if (key == DoubleKey.OApsAIMILunchFactor) value >= current else value <= current)
+                    prefs.put(key, value)
+                }
+                else -> error("Unknown AIMI setting")
+            }
+        }
+    }
+
+    suspend fun createAndActivateAimiProfile(
+        repository: app.aaps.core.interfaces.profile.ProfileRepository,
         proposal: FullAdvisorProposal,
         applyBasal: Boolean,
         applyIc: Boolean,
         applyIsf: Boolean,
         checkedSettings: Map<String, Boolean>
     ): String {
-        val currentProfile = profileFunction?.let { runBlocking { it.getProfile() } }
-            ?: throw IllegalStateException("Profile is not available")
-        val effectiveDateUtil = dateUtil ?: throw IllegalStateException("DateUtil is not available")
-        val date = effectiveDateUtil.now()
-        val name = "AIMI " + SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(date))
-
-        val baseJson = currentProfile.toPureNsJson(effectiveDateUtil)
-
-        val basalArray = if (applyBasal) {
-            JSONArray().apply {
-                proposal.hourlyBasal.forEach { row ->
-                    put(JSONObject().apply {
-                        put("time", String.format(Locale.US, "%02d:00", row.hour))
-                        put("value", kotlin.math.round(row.proposedRate * 100.0) / 100.0)
-                        put("timeAsSeconds", row.hour * 3600)
-                    })
-                }
+        val profiles = checkNotNull(profileFunction)
+        val current = checkNotNull(profiles.getProfile())
+        val clock = checkNotNull(dateUtil)
+        check(!profiles.isProfileChangePending() && current.toPureNsJson(clock).toString() == proposal.sourceProfile) {
+            "Profile changed. Recalculate before applying."
+        }
+        val name = "AIMI " + SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(clock.now()))
+        val base = repository.copyFrom(current.convertToNonCustomizedProfile(clock), name)
+        fun scaled(blocks: List<app.aaps.core.data.model.data.Block>, from: Double, to: Double) =
+            blocks.map { block ->
+                val factor = (to / from).coerceIn(0.85, 1.15)
+                block.copy(amount = kotlin.math.round(block.amount * factor * 100.0) / 100.0)
             }
-        } else {
-            baseJson["basal"] as? JSONArray ?: JSONArray()
+        val draft = base.copy(
+            basal = if (!applyBasal) base.basal else proposal.hourlyBasal.map { row ->
+                app.aaps.core.data.model.data.Block(3_600_000L, kotlin.math.round(row.proposedRate * 100) / 100)
+            },
+            ic = if (!applyIc || proposal.currentIc == proposal.proposedIc) base.ic
+                else scaled(base.ic, proposal.currentIc, proposal.proposedIc),
+            isf = if (!applyIsf || proposal.currentIsf == proposal.proposedIsf) base.isf
+                else scaled(base.isf, proposal.currentIsf, proposal.proposedIsf)
+        )
+        check(repository.validateStructured(draft).isEmpty() && repository.validatePumpCompatibility(draft).isEmpty()) {
+            "Profile validation failed"
         }
-
-        val icArray = if (applyIc && proposal.proposedIc > 0.0) {
-            scaleProfileScheduleArray(baseJson["carbratio"] as? JSONArray, proposal.currentIc, proposal.proposedIc)
-        } else {
-            baseJson["carbratio"] as? JSONArray ?: JSONArray()
-        }
-
-        val isfArray = if (applyIsf && proposal.proposedIsf > 0.0) {
-            scaleProfileScheduleArray(baseJson["sens"] as? JSONArray, proposal.currentIsf, proposal.proposedIsf)
-        } else {
-            baseJson["sens"] as? JSONArray ?: JSONArray()
-        }
-
-        val amountKey = object : IntNonPreferenceKey {
-            override val key: String = "LocalProfile_profiles"
-            override val defaultValue: Int = 0
-            override val exportable: Boolean = true
-        }
-        val amount = preferences?.get(amountKey) ?: 0
-        val index = amount
-
-        preferences?.run {
-            put(amountKey, amount + 1)
-            put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_name_"; override val format = "%d"; override val defaultValue = ""; override val exportable = true }, index, value = name)
-            put(object : DoubleComposedNonPreferenceKey { override val key = "LocalProfile_dia_"; override val format = "%d"; override val defaultValue = 0.0; override val exportable = true }, index, value = currentProfile.iCfg.dia)
-            put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_basal_"; override val format = "%d"; override val defaultValue = "[]"; override val exportable = true }, index, value = basalArray.toString())
-            put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_isf_"; override val format = "%d"; override val defaultValue = "[]"; override val exportable = true }, index, value = isfArray.toString())
-            put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_ic_"; override val format = "%d"; override val defaultValue = "[]"; override val exportable = true }, index, value = icArray.toString())
-            put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_targetlow_"; override val format = "%d"; override val defaultValue = "[]"; override val exportable = true }, index, value = (baseJson["target_low"] ?: "[]").toString())
-            put(object : StringComposedNonPreferenceKey { override val key = "LocalProfile_targethigh_"; override val format = "%d"; override val defaultValue = "[]"; override val exportable = true }, index, value = (baseJson["target_high"] ?: "[]").toString())
-            put(object : BooleanComposedNonPreferenceKey { override val key = "LocalProfile_mgdl_"; override val format = "%d"; override val defaultValue = true; override val exportable = true }, index, value = currentProfile.units == GlucoseUnit.MGDL)
-        }
-
-        proposal.aimiSettings.forEach { setting ->
-            if (checkedSettings[setting.prefKey] == true && preferences != null) {
-                when (setting.prefKey) {
-                    DoubleKey.OApsAIMILunchFactor.key -> preferences.put(DoubleKey.OApsAIMILunchFactor, setting.proposedValue.toDoubleOrNull() ?: 1.0)
-                    DoubleKey.OApsAIMIMaxSMB.key -> {
-                        val num = setting.proposedValue.replace("U", "").trim().toDoubleOrNull()
-                        if (num != null) preferences.put(DoubleKey.OApsAIMIMaxSMB, num)
-                    }
-                    BooleanKey.OApsAIMIPkpdEnabled.key -> preferences.put(BooleanKey.OApsAIMIPkpdEnabled, setting.proposedValue.equals("Enabled", ignoreCase = true))
-                }
-            }
-        }
-
-        runBlocking {
-            profileFunction.createProfileSwitch(
-                durationInMinutes = 0,
-                percentage = 100,
-                timeShiftInHours = 0,
-                action = Action.PROFILE_SWITCH,
-                source = Sources.LocalProfile,
-                note = "AIMI Clinical Advisor Profile: $name",
-                listValues = emptyList()
-            )
-        }
-        rxBus?.send(EventProfileChangeRequested())
-
-        return name
+        repository.add(draft).getOrThrow()
+        val store = checkNotNull(repository.profile.value)
+        val switched = profiles.createProfileSwitch(
+            profileStore = store, profileName = draft.name, durationInMinutes = 0, percentage = 100,
+            timeShiftInHours = 0, timestamp = clock.now(), action = Action.PROFILE_SWITCH,
+            source = Sources.LocalProfile, note = "AIMI Clinical Advisor Profile: " + draft.name,
+            listValues = emptyList(), iCfg = current.iCfg
+        )
+        check(switched?.profileName == draft.name) { "Profile saved. Switch not confirmed." }
+        applySelectedSettings(proposal, checkedSettings)
+        return draft.name
     }
 
     fun generateBasalProfileProposal(periodDays: Int = 7): BasalProfileProposal {
@@ -1284,7 +1253,7 @@ class AimiAdvisorService {
         }
         val (factor, strategy, rationale) = computeBasalProposalFactor(metrics)
         val rows = (0 until 24).map { hour ->
-            val current = profile.getBasal((hour * 3600).toLong())
+            val current = profile.getBasalTimeFromMidnight(hour * 3600)
             val proposed = (current * factor).coerceIn(current * 0.85, current * 1.15)
             BasalHourProposal(hour, current, proposed)
         }
@@ -1315,7 +1284,7 @@ class AimiAdvisorService {
             else -> Triple(1.00, "HOLD_BASELINE", "No robust pattern")
         }
     }
-    
+
     private fun shouldShowRecommendation(rec: AimiRecommendation, history: List<app.aaps.plugins.aps.openAPSAIMI.advisor.data.AdvisorHistoryRepository.AdvisorActionLog>): Boolean {
         if (rec.action == null) return true 
         if (rec.domain is app.aaps.plugins.aps.openAPSAIMI.model.AimiDomain.Pkpd) {

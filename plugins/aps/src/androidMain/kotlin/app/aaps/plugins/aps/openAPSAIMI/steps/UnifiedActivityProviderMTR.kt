@@ -1,12 +1,13 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.steps
 
+import app.aaps.core.keys.StringNonKey
 import kotlinx.coroutines.runBlocking
 import app.aaps.core.data.model.SC
 import app.aaps.core.data.model.HR
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.AppScope
@@ -27,15 +28,12 @@ import dev.zacsweers.metro.AppScope
 @SingleIn(AppScope::class)
 class UnifiedActivityProviderMTR @Inject constructor(
     private val persistenceLayer: PersistenceLayer,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) : ActivityVitalsProvider {
 
     companion object {
         private const val TAG = "ActivityProvider"
-        
-        // Preference Key
-        const val PREF_KEY_SOURCE_MODE = "aimi_activity_source_mode"
         
         // Mode Values
         const val MODE_PREFER_WEAR = "prefer_wear"
@@ -50,13 +48,7 @@ class UnifiedActivityProviderMTR @Inject constructor(
         private const val SOURCE_HC = "HealthConnect"
         private const val SOURCE_PHONE = "PhoneSensor"
         
-        /**
-         * Static helper to get mode from any component context
-         */
-        fun getMode(context: android.content.Context): String {
-            val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
-            return prefs.getString(PREF_KEY_SOURCE_MODE, DEFAULT_MODE) ?: DEFAULT_MODE
-        }
+
     }
 
     override fun getLatestSteps(windowMs: Long): StepsResult? {
@@ -138,11 +130,26 @@ class UnifiedActivityProviderMTR @Inject constructor(
             if (filtered.isEmpty()) return null
 
             // WICHTIG: nur Delta-Felder summieren
-            val totalSteps = filtered.sumOf { it.steps5min }
+            // Snapshots contain rolling five-minute totals. Never add overlapping windows.
+            val latest = filtered.last()
+            val totalSteps = when ((now - startMs) / 60_000L) {
+                5L -> latest.steps5min
+                15L -> latest.steps15min
+                60L -> latest.steps60min
+                else -> {
+                    var end = now
+                    filtered.asReversed().sumOf { record ->
+                        if (record.timestamp > end) 0 else {
+                            end = record.timestamp - 300_000L
+                            record.steps5min
+                        }
+                    }
+                }
+            }
 
             StepsResult(
                 steps = totalSteps,
-                timestamp = now,
+                timestamp = latest.timestamp,
                 source = filtered.first().device,
                 duration = now - startMs
             )
@@ -216,7 +223,7 @@ class UnifiedActivityProviderMTR @Inject constructor(
     // Helpers
     
     private fun getMode(): String {
-        return sp.getString(PREF_KEY_SOURCE_MODE, DEFAULT_MODE)
+        return preferences.get(StringNonKey.AimiActivitySource)
     }
     
     private fun isWearDevice(device: String?): Boolean {

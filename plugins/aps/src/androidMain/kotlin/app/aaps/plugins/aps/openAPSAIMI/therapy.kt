@@ -47,14 +47,15 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
         deleteEventDate = null
 
         cachedEvents.forEach { event ->
-            val isActive = now <= (event.timestamp + event.duration)
+            val isActive = event.timestamp <= now && now - event.timestamp < event.duration
 
             when (event.type) {
                 TE.Type.NOTE -> {
-                    val note = event.note ?: ""
+                    val note = event.note ?: return@forEach
+                    if (!isModeNote(note)) return@forEach
                     val noteLower = note.lowercase()
 
-                    if (noteLower.contains("stop") && isActive) stopTime = true
+                    if (normalizeNoteToken(note) == "stop" && isActive) stopTime = true
                     if (noteLower.contains("sleep") && isActive) sleepTime = true
 
                     val containsSport = noteLower.contains("sport")
@@ -87,27 +88,16 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
 
         if (stopTime) {
             resetAllStates()
-            clearActiveEvent("sleep")
-            clearActiveEvent("sport")
-            clearActiveEvent("snack")
-            clearActiveEvent("lowcarb")
-            clearActiveEvent("highcarb")
-            clearActiveEvent("meal")
-            clearActiveEvent("bfast")
-            clearActiveEvent("lunch")
-            clearActiveEvent("dinner")
-            clearActiveEvent("fasting")
-            clearActiveEvent("delete")
-        }
-    }
-
-    private fun clearActiveEvent(noteKeyword: String) {
-        runBlocking {
-            persistenceLayer.invalidateTherapyEventsWithNote(
-                noteKeyword,
-                app.aaps.core.data.ue.Action.TREATMENT,
-                app.aaps.core.data.ue.Sources.Aaps
-            )
+            val stopped = cachedEvents.filter { canStop(it, now) }
+            runBlocking {
+                stopped.forEach {
+                    persistenceLayer.invalidateTherapyEvent(
+                        it.id, app.aaps.core.data.ue.Action.TREATMENT,
+                        app.aaps.core.data.ue.Sources.Aaps, it.note, emptyList()
+                    )
+                }
+            }
+            cachedEvents = cachedEvents - stopped.toSet()
         }
     }
 
@@ -139,7 +129,7 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
      */
     fun getTimeElapsedSinceLastEvent(keyword: String, nowMs: Long = System.currentTimeMillis()): Long {
         val lastEvent = cachedEvents.asSequence()
-            .filter { it.type == TE.Type.NOTE }
+            .filter { it.type == TE.Type.NOTE && it.isValid && isModeNote(it.note) }
             .filter { it.timestamp <= nowMs }
             .filter { matchesKeyword(it.note, keyword) }
             .maxByOrNull { it.timestamp }
@@ -152,6 +142,14 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
     }
 
     companion object {
+        internal fun isModeNote(note: String?): Boolean =
+            !note.isNullOrBlank() && !note.trimStart().startsWith("AIMI_CONTEXT:", ignoreCase = true)
+
+        internal fun canStop(event: TE, now: Long): Boolean =
+            event.type == TE.Type.NOTE && event.isValid && event.timestamp <= now &&
+                now - event.timestamp < event.duration && normalizeNoteToken(event.note.orEmpty()) in
+                setOf("sleep", "sport", "snack", "lowcarb", "highcarb", "meal", "bfast", "breakfast", "lunch", "dinner", "fasting", "delete")
+
         private val WHITESPACE_AND_SEPARATORS = Regex("[\\s_-]+")
 
         private val KEYWORD_ALIASES: Map<String, List<String>> = mapOf(

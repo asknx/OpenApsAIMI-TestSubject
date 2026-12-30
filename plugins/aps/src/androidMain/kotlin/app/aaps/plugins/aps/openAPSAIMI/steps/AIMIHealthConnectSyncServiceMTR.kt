@@ -1,5 +1,7 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.steps
 
+import app.aaps.core.keys.BooleanNonKey
+import app.aaps.core.keys.LongNonKey
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.StepsRecord
@@ -11,7 +13,7 @@ import app.aaps.core.data.model.SC
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import io.reactivex.rxjava3.disposables.CompositeDisposable
 import io.reactivex.rxjava3.schedulers.Schedulers
 import androidx.work.Constraints
@@ -60,7 +62,7 @@ import dev.zacsweers.metro.AppScope
 class AIMIHealthConnectSyncServiceMTR @Inject constructor(
     private val context: Context,
     private val persistenceLayer: PersistenceLayer,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
     
@@ -78,8 +80,6 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
         /** HR must use a wide lookback: periodic sync runs every 4h; a 5min window often contains zero samples. */
         private const val HR_LOOKBACK_MS = 24 * 60 * 60 * 1000L
         private const val SOURCE_DEVICE = "HealthConnect"
-        private const val PREF_KEY_ENABLED = "aimi_health_connect_steps_enable"
-        private const val PREF_KEY_LAST_SYNC = "aimi_health_connect_last_sync_ms"
     }
     
     private val disposable = CompositeDisposable()
@@ -109,7 +109,7 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
         aapsLogger.info(LTag.APS, "[$TAG] Scheduling Health Connect sync (every 4h)")
         
         // Restore last sync timestamp
-        lastSyncTimestamp = sp.getLong(PREF_KEY_LAST_SYNC, 0L)
+        lastSyncTimestamp = preferences.get(LongNonKey.AimiHealthStepsSynced)
         
         schedulePeriodicSync()
     }
@@ -181,9 +181,9 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
             val stepsSynced = syncSteps(client, now)
             val hrSynced = syncHeartRate(client, now, now - HR_LOOKBACK_MS)
 
-            if (stepsSynced || hrSynced) {
+            if (stepsSynced && hrSynced) {
                 lastSyncTimestamp = now
-                sp.putLong(PREF_KEY_LAST_SYNC, now)
+                preferences.put(LongNonKey.AimiHealthStepsSynced, now)
             }
             
         } catch (e: Exception) {
@@ -284,7 +284,7 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
                             )
                         )
                         
-                        val totalSteps = response[StepsRecord.COUNT_TOTAL] ?: 0L
+                        val totalSteps = response[StepsRecord.COUNT_TOTAL] ?: continue
                         stepsMap[windowMin] = totalSteps
                     }
                     
@@ -297,7 +297,7 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
                         steps180min = (stepsMap[180] ?: 0L).toInt(),
                         source = SOURCE_DEVICE,
                         lastUpdateMillis = nowMs,
-                        isValid = (stepsMap[5] ?: 0) > 0 || (stepsMap[30] ?: 0) > 0 // More robust check
+                        isValid = stepsMap.isNotEmpty()
                     )
                 } catch (e: Exception) {
                     aapsLogger.error(LTag.APS, "[$TAG] Health Connect steps read error", e)
@@ -375,7 +375,7 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
      * Checks if Health Connect sync is enabled in preferences
      */
     private fun isEnabled(): Boolean {
-        return sp.getBoolean(PREF_KEY_ENABLED, true) // Default: enabled
+        return preferences.get(BooleanNonKey.AimiHealthSteps) // Default: enabled
     }
     
     /**
@@ -411,7 +411,7 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
         return when {
             !enabled -> "Disabled"
             !clientAvailable -> "Health Connect unavailable"
-            else -> "Active (last sync: $lastSync)"
+            else -> "Active (last complete sync: $lastSync)"
         }
     }
 }

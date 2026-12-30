@@ -1,5 +1,6 @@
 package app.aaps.plugins.aps.openAPSAIMI.physio
 
+import app.aaps.core.keys.interfaces.PreferencesOwner
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -31,7 +32,6 @@ import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.lifecycle.lifecycleScope
-import androidx.preference.PreferenceManager
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.plugins.aps.R
@@ -108,8 +108,7 @@ class AIMIHealthConnectPermissionActivityMTR : AppCompatActivity() {
         } catch (_: Exception) {
             HealthConnectClient.SDK_UNAVAILABLE
         }
-        bgExportEnabledState.value = PreferenceManager.getDefaultSharedPreferences(this)
-            .getBoolean(BooleanKey.AimiHealthConnectWriteBgEnable.key, false)
+        bgExportEnabledState.value = (application as PreferencesOwner).preferences.get(BooleanKey.AimiHealthConnectWriteBgEnable)
 
         val client = healthConnectClient ?: return
         lifecycleScope.launch {

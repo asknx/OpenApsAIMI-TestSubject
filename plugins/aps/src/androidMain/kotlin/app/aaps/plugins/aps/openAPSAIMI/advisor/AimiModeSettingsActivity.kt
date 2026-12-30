@@ -1,5 +1,6 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.advisor
 
+import app.aaps.core.keys.IntNonKey
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -36,7 +37,6 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
     @Inject lateinit var persistenceLayer: PersistenceLayer
     @Inject lateinit var profileFunction: ProfileFunction
     @Inject lateinit var constraintsChecker: ConstraintsChecker
-    private val sp by lazy { androidx.preference.PreferenceManager.getDefaultSharedPreferences(this) }
 
     enum class ModeType { LUNCH, DINNER, BFAST, HIGHCARB }
 
@@ -66,9 +66,9 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
                     selectedMode = selectedMode.value,
                     onSelectMode = { switchMode(it) },
                     prebolus1Text = prebolus1Text.value,
-                    onPrebolus1Change = { prebolus1Text.value = it },
+                    onPrebolus1Change = { accepted.remove(selectedMode.value); prebolus1Text.value = it },
                     prebolus2Text = prebolus2Text.value,
-                    onPrebolus2Change = { prebolus2Text.value = it },
+                    onPrebolus2Change = { accepted.remove(selectedMode.value); prebolus2Text.value = it },
                     reactivityText = reactivityText.value,
                     onReactivityChange = { reactivityText.value = it },
                     durationText = durationText.value,
@@ -78,32 +78,46 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
                     selectedWindowDays = selectedWindowDays.value,
                     onSelectWindowDays = { days ->
                         selectedWindowDays.value = days
-                        analysisResult.value = null
+                        invalidateAnalysis()
                     },
                     isAnalyzing = isAnalyzing.value,
                     analysisResult = analysisResult.value,
                     onAnalyzeClick = { runHistoryAnalysis() },
-                    onApplySuggestion = { suggestion -> applySuggestionToFields(suggestion) },
+                    onApplySuggestion = { suggestion -> validateDraft(suggestion) { applySuggestionToFields(suggestion) } },
                     onCancelSuggestion = { analysisResult.value = null },
-                    onSaveClick = { saveValues(finishAfterSave = true) },
+                    onSaveClick = { validateDraft { saveValues(finishAfterSave = true) } },
                     onActivateClick = { promptActivateMode() },
                     onBackClick = { finish() },
                     showActivateDialog = showActivateDialog.value,
                     activateDialogTitle = activateDialogTitle.value,
                     activateDialogMessage = activateDialogMessage.value,
-                    onConfirmActivate = { confirmActivateMode() },
+                    onConfirmActivate = { validateDraft { if (showActivateDialog.value) confirmActivateMode() } },
                     onDismissActivateDialog = { showActivateDialog.value = false }
                 )
             }
         }
     }
 
+    private val drafts = mutableMapOf<ModeType, List<String>>()
+    private var requestId = 0L
+    private var analysisJob: kotlinx.coroutines.Job? = null
+
+    private fun invalidateAnalysis() {
+        requestId++
+        analysisJob?.cancel()
+        isAnalyzing.value = false
+        analysisResult.value = null
+    }
+
     private fun switchMode(mode: ModeType) {
         if (selectedMode.value == mode) return
-        saveValues(finishAfterSave = false)
+        val fields = listOf(prebolus1Text, prebolus2Text, reactivityText, durationText, intervalText)
+        validationJob?.cancel()
+        drafts[selectedMode.value] = fields.map { it.value }
+        invalidateAnalysis()
         selectedMode.value = mode
-        analysisResult.value = null
-        loadValues(mode)
+        drafts[mode]?.let { values -> fields.zip(values).forEach { (field, text) -> field.value = text } }
+            ?: loadValues(mode)
     }
 
     private fun loadValues(mode: ModeType) {
@@ -112,67 +126,115 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
                 prebolus1Text.value = getStringPref(DoubleKey.OApsAIMILunchPrebolus)
                 prebolus2Text.value = getStringPref(DoubleKey.OApsAIMILunchPrebolus2)
                 reactivityText.value = getStringPref(DoubleKey.OApsAIMILunchFactor)
-                durationText.value = sp.getInt("aimi_mode_lunch_duration", 60).toString()
+                durationText.value = preferences.get(IntNonKey.AimiLunchMinutes).toString()
                 intervalText.value = getStringPref(IntKey.OApsAIMILunchinterval)
             }
             ModeType.DINNER -> {
                 prebolus1Text.value = getStringPref(DoubleKey.OApsAIMIDinnerPrebolus)
                 prebolus2Text.value = getStringPref(DoubleKey.OApsAIMIDinnerPrebolus2)
                 reactivityText.value = getStringPref(DoubleKey.OApsAIMIDinnerFactor)
-                durationText.value = sp.getInt("aimi_mode_dinner_duration", 60).toString()
+                durationText.value = preferences.get(IntNonKey.AimiDinnerMinutes).toString()
                 intervalText.value = getStringPref(IntKey.OApsAIMIDinnerinterval)
             }
             ModeType.BFAST -> {
                 prebolus1Text.value = getStringPref(DoubleKey.OApsAIMIBFPrebolus)
                 prebolus2Text.value = getStringPref(DoubleKey.OApsAIMIBFPrebolus2)
                 reactivityText.value = getStringPref(DoubleKey.OApsAIMIBFFactor)
-                durationText.value = sp.getInt("aimi_mode_bfast_duration", 60).toString()
+                durationText.value = preferences.get(IntNonKey.AimiBreakfastMinutes).toString()
                 intervalText.value = getStringPref(IntKey.OApsAIMIBFinterval)
             }
             ModeType.HIGHCARB -> {
                 prebolus1Text.value = getStringPref(DoubleKey.OApsAIMIHighCarbPrebolus)
                 prebolus2Text.value = getStringPref(DoubleKey.OApsAIMIHighCarbPrebolus2)
                 reactivityText.value = getStringPref(DoubleKey.OApsAIMIHCFactor)
-                durationText.value = sp.getInt("aimi_mode_hc_duration", 90).toString()
+                durationText.value = preferences.get(IntNonKey.AimiHighCarbMinutes).toString()
                 intervalText.value = getStringPref(IntKey.OApsAIMIHCinterval)
             }
         }
     }
 
-    private fun saveValues(finishAfterSave: Boolean) {
+    private val accepted = mutableMapOf<ModeType, AnalysisResult.Suggestion>()
+    private var validationJob: kotlinx.coroutines.Job? = null
+
+    private fun validateDraft(applying: AnalysisResult.Suggestion? = null, action: () -> Unit) {
+        if (validationJob?.isActive == true) return
+        val mode = selectedMode.value
+        val proposal = applying ?: accepted[mode]
+        val (first, second) = when (mode) {
+            ModeType.BFAST -> DoubleKey.OApsAIMIBFPrebolus to DoubleKey.OApsAIMIBFPrebolus2
+            ModeType.LUNCH -> DoubleKey.OApsAIMILunchPrebolus to DoubleKey.OApsAIMILunchPrebolus2
+            ModeType.DINNER -> DoubleKey.OApsAIMIDinnerPrebolus to DoubleKey.OApsAIMIDinnerPrebolus2
+            ModeType.HIGHCARB -> DoubleKey.OApsAIMIHighCarbPrebolus to DoubleKey.OApsAIMIHighCarbPrebolus2
+        }
+        fun fields() = listOf(prebolus1Text.value, prebolus2Text.value, durationText.value, reactivityText.value, intervalText.value)
+        val snapshot = fields()
+        val p1 = applying?.suggestedPrebolus1Units ?: snapshot[0].replace(',', '.').toDoubleOrNull()
+        val p2 = applying?.suggestedPrebolus2Units ?: snapshot[1].replace(',', '.').toDoubleOrNull()
+        if (p1 == null || p2 == null || p1 !in first.min..first.max || p2 !in second.min..second.max) {
+            showActivateDialog.value = false
+            Toast.makeText(this, R.string.aimi_invalid_fields, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (proposal == null) return action()
+        validationJob = lifecycleScope.launch {
+            val valid = withContext(Dispatchers.IO) {
+                try {
+                    val profile = profileFunction.getProfile() ?: return@withContext false
+                    AimiModeHistoryAnalyzer.canApply(proposal, profile.getIc(),
+                        profile.getIsfMgdl("AimiModeHistoryAnalyzer"), constraintsChecker.getMaxBolusAllowed().value())
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (selectedMode.value != mode || fields() != snapshot || isFinishing) return@launch
+            if (valid) action() else {
+                showActivateDialog.value = false
+                Toast.makeText(this@AimiModeSettingsActivity, R.string.aimi_invalid_profile, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun saveValues(finishAfterSave: Boolean): Boolean {
         val rawP1 = prebolus1Text.value.replace(',', '.').toDoubleOrNull()
         val rawP2 = prebolus2Text.value.replace(',', '.').toDoubleOrNull()
         val rawReact = reactivityText.value.replace(',', '.').toDoubleOrNull()
         val dur = (durationText.value.toIntOrNull() ?: 60).coerceIn(15, 360)
         val rawInterv = intervalText.value.toIntOrNull()
+        if (listOf(rawP1, rawP2, rawReact).any { it == null || !it.isFinite() } ||
+            rawInterv == null || durationText.value.toIntOrNull() == null) {
+            Toast.makeText(this, R.string.aimi_invalid_fields, Toast.LENGTH_LONG).show()
+            return false
+        }
 
         when (selectedMode.value) {
             ModeType.LUNCH -> {
                 saveClampedDouble(DoubleKey.OApsAIMILunchPrebolus, rawP1)
                 saveClampedDouble(DoubleKey.OApsAIMILunchPrebolus2, rawP2)
                 saveClampedDouble(DoubleKey.OApsAIMILunchFactor, rawReact)
-                sp.edit().putInt("aimi_mode_lunch_duration", dur).apply()
+                preferences.put(IntNonKey.AimiLunchMinutes, dur)
                 saveClampedInt(IntKey.OApsAIMILunchinterval, rawInterv)
             }
             ModeType.DINNER -> {
                 saveClampedDouble(DoubleKey.OApsAIMIDinnerPrebolus, rawP1)
                 saveClampedDouble(DoubleKey.OApsAIMIDinnerPrebolus2, rawP2)
                 saveClampedDouble(DoubleKey.OApsAIMIDinnerFactor, rawReact)
-                sp.edit().putInt("aimi_mode_dinner_duration", dur).apply()
+                preferences.put(IntNonKey.AimiDinnerMinutes, dur)
                 saveClampedInt(IntKey.OApsAIMIDinnerinterval, rawInterv)
             }
             ModeType.BFAST -> {
                 saveClampedDouble(DoubleKey.OApsAIMIBFPrebolus, rawP1)
                 saveClampedDouble(DoubleKey.OApsAIMIBFPrebolus2, rawP2)
                 saveClampedDouble(DoubleKey.OApsAIMIBFFactor, rawReact)
-                sp.edit().putInt("aimi_mode_bfast_duration", dur).apply()
+                preferences.put(IntNonKey.AimiBreakfastMinutes, dur)
                 saveClampedInt(IntKey.OApsAIMIBFinterval, rawInterv)
             }
             ModeType.HIGHCARB -> {
                 saveClampedDouble(DoubleKey.OApsAIMIHighCarbPrebolus, rawP1)
                 saveClampedDouble(DoubleKey.OApsAIMIHighCarbPrebolus2, rawP2)
                 saveClampedDouble(DoubleKey.OApsAIMIHCFactor, rawReact)
-                sp.edit().putInt("aimi_mode_hc_duration", dur).apply()
+                preferences.put(IntNonKey.AimiHighCarbMinutes, dur)
                 saveClampedInt(IntKey.OApsAIMIHCinterval, rawInterv)
             }
         }
@@ -181,6 +243,7 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
             Toast.makeText(this, getString(R.string.aimi_modes_saved), Toast.LENGTH_SHORT).show()
             finish()
         }
+        return true
     }
 
     private fun saveClampedDouble(key: DoubleKey, parsed: Double?) {
@@ -203,7 +266,9 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
             ModeType.HIGHCARB -> ModeCategory.HIGHCARB
         }
 
-        lifecycleScope.launch {
+        invalidateAnalysis()
+        val id = requestId
+        analysisJob = lifecycleScope.launch {
             isAnalyzing.value = true
             try {
                 val result = withContext(Dispatchers.IO) {
@@ -212,14 +277,11 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
                     val carbs = persistenceLayer.getCarbsFromTime(fromTime, true)
                     val boluses = persistenceLayer.getBolusesFromTimeToTime(fromTime - 30 * 60_000L, now + 45 * 60_000L, true)
                     val bgReadings = persistenceLayer.getBgReadingsDataFromTimeToTime(fromTime - 30 * 60_000L, now, true)
-                    val profile = profileFunction.getProfile()
-                    val ic = profile?.getIc() ?: 10.0
-                    val isf = profile?.getIsfMgdl("AimiModeHistoryAnalyzer") ?: 50.0
-                    val maxBolus = try {
-                        constraintsChecker.getMaxBolusAllowed().value()
-                    } catch (_: Exception) {
-                        preferences.get(DoubleKey.SafetyMaxBolus)
-                    }
+                    val profile = checkNotNull(profileFunction.getProfile()) { getString(R.string.aimi_invalid_profile) }
+                    val ic = profile.getIc()
+                    val isf = profile.getIsfMgdl("AimiModeHistoryAnalyzer")
+                    val maxBolus = constraintsChecker.getMaxBolusAllowed().value()
+                    check(AimiModeHistoryAnalyzer.validProfile(ic, isf, maxBolus)) { getString(R.string.aimi_invalid_profile) }
 
                     AimiModeHistoryAnalyzer.analyze(
                         mode = category,
@@ -233,16 +295,22 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
                         nowMs = now
                     )
                 }
-                analysisResult.value = result
+                if (id == requestId && mode == selectedMode.value && days == selectedWindowDays.value)
+                    analysisResult.value = result
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                Toast.makeText(this@AimiModeSettingsActivity, e.message ?: "Error", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@AimiModeSettingsActivity, e.message ?: getString(R.string.aimi_invalid_fields), Toast.LENGTH_LONG).show()
             } finally {
-                isAnalyzing.value = false
+                if (id == requestId) isAnalyzing.value = false
             }
         }
     }
 
     private fun applySuggestionToFields(suggestion: AnalysisResult.Suggestion) {
+        if (analysisResult.value !== suggestion || suggestion.mode.name != selectedMode.value.name ||
+            suggestion.lookbackDays != selectedWindowDays.value) return
+        accepted[selectedMode.value] = suggestion
         prebolus1Text.value = String.format(Locale.US, "%.2f", suggestion.suggestedPrebolus1Units)
         prebolus2Text.value = String.format(Locale.US, "%.2f", suggestion.suggestedPrebolus2Units)
         durationText.value = suggestion.suggestedDurationMin.toString()
@@ -251,8 +319,6 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
     }
 
     private fun promptActivateMode() {
-        saveValues(finishAfterSave = false)
-
         val modeNote = getModeNoteName(selectedMode.value)
         val durationMin = (durationText.value.toIntOrNull() ?: 60).coerceIn(15, 360)
         activateDialogTitle.value = getString(R.string.aimi_modes_activate_title, modeNote)
@@ -262,6 +328,7 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
 
     private fun confirmActivateMode() {
         showActivateDialog.value = false
+        if (!saveValues(finishAfterSave = false)) return
         val modeNote = getModeNoteName(selectedMode.value)
         val durationMin = (durationText.value.toIntOrNull() ?: 60).coerceIn(15, 360)
         val durationMs = durationMin * 60 * 1000L
@@ -288,7 +355,7 @@ class AimiModeSettingsActivity : MetroAppCompatActivity() {
                 }
             } catch (error: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@AimiModeSettingsActivity, error.message ?: "Error", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@AimiModeSettingsActivity, error.message ?: getString(R.string.aimi_invalid_fields), Toast.LENGTH_LONG).show()
                 }
             }
         }

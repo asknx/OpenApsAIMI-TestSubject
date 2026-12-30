@@ -24,6 +24,8 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.MetroAppCompatActivity
 import app.aaps.plugins.aps.openAPSAIMI.advisor.meal.ui.MealAdvisorScreen
 import dev.zacsweers.metro.Inject
+import app.aaps.plugins.aps.R
+import app.aaps.core.objects.constraints.ConstraintObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,7 +64,13 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
     private val showProviderDialog = mutableStateOf(false)
     private val activeProviderName = mutableStateOf("")
 
-    private var lastCalculatedDose: MealDose? = null
+    @Inject lateinit var constraints: app.aaps.core.interfaces.constraints.ConstraintsChecker
+    private data class Confirmation(val carbs: Double, val dose: MealDose?)
+    private val pending = mutableStateOf<Confirmation?>(null)
+    private var submitting = false
+    private var calculationId = 0L
+    private fun currentCarbs() = carbsText.value.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,25 +103,11 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
                     onBackClick = { finish() },
                     showConfirmDialog = showConfirmDialog.value,
                     confirmDialogMessage = confirmDialogMessage.value,
-                    onDismissConfirmDialog = { showConfirmDialog.value = false },
-                    onDirectBolusClick = {
-                        showConfirmDialog.value = false
-                        val valCarbs = carbsText.value.toDoubleOrNull() ?: return@MealAdvisorScreen
-                        val dose = lastCalculatedDose
-                        performInjection(valCarbs, dose?.totalInsulin ?: 0.0, isDirectBolus = true)
-                    },
-                    onAimiProposeClick = {
-                        showConfirmDialog.value = false
-                        val valCarbs = carbsText.value.toDoubleOrNull() ?: return@MealAdvisorScreen
-                        val dose = lastCalculatedDose
-                        performInjection(valCarbs, dose?.totalInsulin ?: 0.0, isDirectBolus = false, isAimiPropose = true)
-                    },
-                    onRecordOnlyClick = {
-                        showConfirmDialog.value = false
-                        val valCarbs = carbsText.value.toDoubleOrNull() ?: return@MealAdvisorScreen
-                        val dose = lastCalculatedDose
-                        performInjection(valCarbs, dose?.totalInsulin ?: 0.0, isDirectBolus = false, isAimiPropose = false)
-                    },
+                    onDismissConfirmDialog = { pending.value = null; showConfirmDialog.value = false },
+                    directAvailable = pending.value?.dose != null,
+                    onDirectBolusClick = { submit(true, false) },
+                    onAimiProposeClick = { submit(false, true) },
+                    onRecordOnlyClick = { submit(false, false) },
                     showFatSecretBlockedDialog = showFatSecretBlockedDialog.value,
                     onDismissFatSecretDialog = { showFatSecretBlockedDialog.value = false },
                     activeProviderName = activeProviderName.value,
@@ -380,16 +374,21 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
         val totalIob: Double,
         val currentCob: Double,
         val netIob: Double,
-        val totalInsulin: Double
+        val totalInsulin: Double,
+        val bg: Double,
+        val timestamp: Long
     )
 
     private suspend fun calculateMealDose(carbs: Double): MealDose? {
         val profile = profileFunction.getProfile() ?: return null
-        val ic = if (profile.getIc() > 0.1) profile.getIc() else 10.0
+        val ic = profile.getIc().takeIf { it.isFinite() && it > 0.1 } ?: return null
         val isf = profile.getIsfMgdl("MealAdvisor")
 
         val mealInsulin = carbs / ic
-        val lastBg = persistenceLayer.getLastGlucoseValue()?.value ?: 100.0
+        val reading = persistenceLayer.getLastGlucoseValue() ?: return null
+        if (!reading.isValid || dateUtil.now() - reading.timestamp !in 0L..app.aaps.plugins.aps.openAPSAIMI.GlucoseStatusCalculatorAimi.Defaults.FRESHNESS_MIN * 60_000L) return null
+        val lastBg = reading.value
+        if (!isf.isFinite() || isf <= 1 || !lastBg.isFinite() || lastBg <= 0) return null
         val target = profile.getTargetMgdl()
 
         val bolusIob = iobCobCalculator.calculateIobFromBolus().iob
@@ -404,17 +403,23 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
         val correctionInsulin = if (isf > 1.0) (lastBg - target) / isf else 0.0
         val totalInsulin = (mealInsulin + correctionInsulin - netIob).coerceAtLeast(0.0)
 
-        return MealDose(mealInsulin, correctionInsulin, totalIob, currentCob, netIob, totalInsulin)
+        if (!totalInsulin.isFinite()) return null
+        val allowed = constraints.applyBolusConstraints(ConstraintObject(totalInsulin, aapsLogger)).value()
+        if (!allowed.isFinite() || allowed < 0 || (totalInsulin > 0.05 && allowed <= 0.05)) return null
+        return MealDose(mealInsulin, correctionInsulin, totalIob, currentCob, netIob,
+            if (totalInsulin <= 0.05) 0.0 else allowed, lastBg, reading.timestamp)
     }
 
     private fun recalculateProposal() {
+        val id = ++calculationId
         lifecycleScope.launch(Dispatchers.Default) {
             try {
-                val carbs = carbsText.value.toDoubleOrNull() ?: 0.0
+                val carbs = currentCarbs() ?: 0.0
                 val dose = calculateMealDose(carbs)
-                lastCalculatedDose = dose
+
 
                 withContext(Dispatchers.Main) {
+                    if (id != calculationId || submitting) return@withContext
                     if (dose == null) {
                         proposalButtonText.value = "CONFIRM INJECTION"
                         return@withContext
@@ -447,87 +452,109 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
         }
     }
 
+    private suspend fun validatedDose(carbs: Double) = withContext(Dispatchers.IO) {
+        try {
+            calculateMealDose(carbs)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun confirmInjection() {
-        val valCarbs = carbsText.value.toDoubleOrNull() ?: return
-        if (valCarbs <= 0.0) return
-
-        lifecycleScope.launch(Dispatchers.Main) {
-            val dose = lastCalculatedDose ?: withContext(Dispatchers.Default) { calculateMealDose(valCarbs) } ?: return@launch
-            val lastBg = withContext(Dispatchers.IO) { persistenceLayer.getLastGlucoseValue()?.value } ?: 100.0
-
-            val cobInfo = if (dose.currentCob > 1.0) "\nТекущие COB: ${dose.currentCob.toInt()}г" else ""
-            val iobInfo = if (dose.totalIob > 0.1 && dose.currentCob > 1.0)
-                "\nЧистый IOB: %.1fед (Всего IOB: %.1fед)".format(dose.netIob, dose.totalIob)
-            else if (dose.totalIob > 0.1) "\nIOB: %.1fед".format(dose.totalIob)
-            else ""
-
-            confirmDialogMessage.value = "Что вы хотите сделать с этими ${valCarbs.toInt()}г углеводов?$cobInfo$iobInfo\n\n(Тек. ГК: %.1f, Общая доза: %.1f ед)".format(
-                if (profileFunction.getUnits() == app.aaps.core.data.model.GlucoseUnit.MMOL) lastBg / 18.0182 else lastBg,
-                dose.totalInsulin
-            )
+        if (submitting || showConfirmDialog.value) return
+        val carbs = currentCarbs() ?: return
+        val id = ++calculationId
+        lifecycleScope.launch {
+            val dose = validatedDose(carbs)
+            if (id != calculationId || currentCarbs() != carbs || submitting) return@launch
+            pending.value = Confirmation(carbs, dose)
+            confirmDialogMessage.value = if (dose == null) "$carbs g\n" + getString(R.string.aimi_meal_unavailable)
+            else {
+                val mmol = profileFunction.getUnits() == app.aaps.core.data.model.GlucoseUnit.MMOL
+                val bg = if (mmol) "%.1f mmol/L".format(dose.bg / 18.0182) else "%.1f mg/dL".format(dose.bg)
+                "$carbs g • $bg\nIOB %.2f U • COB %.1f g\n".format(dose.totalIob, dose.currentCob) + dose.totalInsulin + " U"
+            }
             showConfirmDialog.value = true
         }
     }
 
-    private fun performInjection(valCarbs: Double, insulin: Double, isDirectBolus: Boolean, isAimiPropose: Boolean = false) {
-        lifecycleScope.launch(Dispatchers.Main) {
+    private fun submit(isDirectBolus: Boolean, isAimiPropose: Boolean) {
+        val confirmation = pending.value ?: return
+        if (submitting) return
+        pending.value = null
+        showConfirmDialog.value = false
+        val valCarbs = confirmation.carbs
+        submitting = true
+        lifecycleScope.launch {
+            val fresh = if (isDirectBolus) validatedDose(valCarbs) else null
+            val shown = confirmation.dose
+            if (currentCarbs() != valCarbs || (isDirectBolus && (fresh == null || shown == null ||
+                    fresh.timestamp != shown.timestamp || fresh.bg != shown.bg || fresh.totalInsulin != shown.totalInsulin))) {
+                submitting = false
+                Toast.makeText(this@MealAdvisorActivity, R.string.aimi_review_again, Toast.LENGTH_LONG).show()
+                recalculateProposal()
+                return@launch
+            }
+            val insulin = shown?.totalInsulin ?: 0.0
             proposalButtonText.value = "PROCESSING..."
-        }
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val ca = app.aaps.core.data.model.CA(
-                    timestamp = System.currentTimeMillis(),
-                    isValid = true,
-                    duration = 0,
-                    amount = valCarbs,
-                    notes = "AIMI V2: ${currentEstimate.value?.description ?: ""}",
-                    ids = app.aaps.core.data.model.IDs()
-                )
-                persistenceLayer.insertOrUpdateCarbs(ca, app.aaps.core.data.ue.Action.TREATMENT, app.aaps.core.data.ue.Sources.CarbDialog, ca.notes)
+            withContext(Dispatchers.IO) {
+                try {
+                    val ca = app.aaps.core.data.model.CA(
+                        timestamp = System.currentTimeMillis(),
+                        isValid = true,
+                        duration = 0,
+                        amount = valCarbs,
+                        notes = "AIMI V2: ${currentEstimate.value?.description ?: ""}",
+                        ids = app.aaps.core.data.model.IDs()
+                    )
+                    persistenceLayer.insertOrUpdateCarbs(ca, app.aaps.core.data.ue.Action.TREATMENT, app.aaps.core.data.ue.Sources.CarbDialog, ca.notes)
 
-                if (isDirectBolus) {
-                    if (insulin > 0.05) {
-                        val detailedBolusInfo = app.aaps.core.interfaces.pump.DetailedBolusInfo().apply {
-                            eventType = app.aaps.core.data.model.TE.Type.CORRECTION_BOLUS
-                            this.insulin = insulin
-                            notes = ca.notes
-                            timestamp = ca.timestamp
-                        }
+                    if (isDirectBolus) {
+                        if (insulin > 0.05) {
+                            val detailedBolusInfo = app.aaps.core.interfaces.pump.DetailedBolusInfo().apply {
+                                eventType = app.aaps.core.data.model.TE.Type.CORRECTION_BOLUS
+                                this.insulin = insulin
+                                notes = ca.notes
+                                timestamp = ca.timestamp
+                            }
 
-                        val bolusResult = commandQueue.bolus(detailedBolusInfo)
-                        loop.invoke("MealAdvisor_Direct", true)
-                        withContext(Dispatchers.Main) {
-                            if (bolusResult.success) {
-                                Toast.makeText(this@MealAdvisorActivity, "Bolus delivered and carbs recorded.", Toast.LENGTH_LONG).show()
+                            val bolusResult = commandQueue.bolus(detailedBolusInfo)
+                            if (bolusResult.success) loop.invoke("MealAdvisor_Direct", true)
+                            withContext(Dispatchers.Main) {
+                                if (bolusResult.success) {
+                                    Toast.makeText(this@MealAdvisorActivity, "Bolus delivered and carbs recorded.", Toast.LENGTH_LONG).show()
+                                    finish()
+                                } else {
+                                    Toast.makeText(this@MealAdvisorActivity, R.string.aimi_meal_check, Toast.LENGTH_LONG).show()
+                                    finish()
+                                }
+                            }
+                        } else {
+                            loop.invoke("MealAdvisor_Direct", true)
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(this@MealAdvisorActivity, "Carbs recorded. No bolus needed.", Toast.LENGTH_SHORT).show()
                                 finish()
-                            } else {
-                                Toast.makeText(this@MealAdvisorActivity, "Bolus delivery error: ${bolusResult.comment}", Toast.LENGTH_LONG).show()
-                                recalculateProposal()
                             }
                         }
-                    } else {
-                        loop.invoke("MealAdvisor_Direct", true)
+                    } else if (isAimiPropose) {
+                        loop.invoke("MealAdvisor_AIMI", true)
                         withContext(Dispatchers.Main) {
-                            Toast.makeText(this@MealAdvisorActivity, "Carbs recorded. No bolus needed.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@MealAdvisorActivity, "Carbs recorded. AIMI will dose insulin.", Toast.LENGTH_SHORT).show()
+                            finish()
+                        }
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(this@MealAdvisorActivity, "Carbs recorded without loop trigger.", Toast.LENGTH_SHORT).show()
                             finish()
                         }
                     }
-                } else if (isAimiPropose) {
-                    loop.invoke("MealAdvisor_AIMI", true)
+                } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(this@MealAdvisorActivity, "Carbs recorded. AIMI will dose insulin.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MealAdvisorActivity, R.string.aimi_meal_check, Toast.LENGTH_LONG).show()
                         finish()
                     }
-                } else {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(this@MealAdvisorActivity, "Carbs recorded without loop trigger.", Toast.LENGTH_SHORT).show()
-                        finish()
-                    }
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MealAdvisorActivity, "Error: ${e.message}", Toast.LENGTH_LONG).show()
-                    recalculateProposal()
                 }
             }
         }

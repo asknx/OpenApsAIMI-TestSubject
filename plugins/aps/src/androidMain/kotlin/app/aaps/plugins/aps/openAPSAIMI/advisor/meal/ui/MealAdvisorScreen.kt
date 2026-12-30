@@ -81,6 +81,7 @@ fun MealAdvisorScreen(
     showConfirmDialog: Boolean,
     confirmDialogMessage: String,
     onDismissConfirmDialog: () -> Unit,
+    directAvailable: Boolean,
     onDirectBolusClick: () -> Unit,
     onAimiProposeClick: () -> Unit,
     onRecordOnlyClick: () -> Unit,
@@ -408,7 +409,7 @@ fun MealAdvisorScreen(
             title = { Text("Подтверждение еды") },
             text = { Text(confirmDialogMessage) },
             confirmButton = {
-                Button(onClick = onDirectBolusClick) {
+                Button(enabled = directAvailable, onClick = onDirectBolusClick) {
                     Text("ВВЕСТИ БОЛЮС")
                 }
             },

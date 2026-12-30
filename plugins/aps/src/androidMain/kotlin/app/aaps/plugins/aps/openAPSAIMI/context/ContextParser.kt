@@ -134,7 +134,7 @@ class ContextParser @Inject constructor(
     fun parse(text: String): List<ContextIntent> {
         if (text.isBlank()) return emptyList()
         
-        aapsLogger.debug(LTag.APS, "[ContextParser] Parsing offline: '$text'")
+        aapsLogger.debug(LTag.APS, "[ContextParser] Parsing offline")
         
         val intents = mutableListOf<ContextIntent>()
         val now = System.currentTimeMillis()
@@ -148,7 +148,7 @@ class ContextParser @Inject constructor(
         matchTravel(text, now)?.let { intents.add(it) }
         
         if (intents.isEmpty()) {
-            aapsLogger.warn(LTag.APS, "[ContextParser] No pattern matched: '$text'")
+            aapsLogger.warn(LTag.APS, "[ContextParser] No pattern matched")
         } else {
             aapsLogger.info(LTag.APS, "[ContextParser] Parsed ${intents.size} intent(s) offline")
         }

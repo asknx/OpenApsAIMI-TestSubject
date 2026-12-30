@@ -106,12 +106,12 @@ object ContextIntentDeserializer {
                 }
                 
                 else -> {
-                    aapsLogger.warn(LTag.APS, "[ContextDeserializer] Unknown type: $type")
+                    aapsLogger.warn(LTag.APS, "[ContextDeserializer] Unknown type")
                     null
                 }
             }
         } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextDeserializer] Parse failed: ${e.message}", e)
+            aapsLogger.error(LTag.APS, "[ContextDeserializer] Parse failed")
             null
         }
     }

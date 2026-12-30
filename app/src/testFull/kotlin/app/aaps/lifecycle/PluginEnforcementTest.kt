@@ -95,6 +95,8 @@ class PluginEnforcementTest {
     private fun sourceIndex(root: File): Map<String, File> {
         val skip = listOf("/build/", "/src/test", "/src/androidTest", "/src/androidHostTest", "/src/commonTest", "/src/iosTest")
         return root.walkTopDown()
+            // Avoid enumerating entire Gradle output trees that the file filter already excludes.
+            .onEnter { dir -> skip.none { (dir.invariantSeparatorsPath + "/").contains(it) } }
             .filter { it.isFile && it.extension == "kt" }
             .map { it to it.invariantSeparatorsPath }
             .filterNot { (_, path) -> skip.any { path.contains(it) } }

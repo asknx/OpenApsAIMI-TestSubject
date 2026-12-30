@@ -53,4 +53,17 @@ class TherapyTest {
         assertThat(therapy.getTimeElapsedSinceLastEvent("bfast", now)).isEqualTo(18L)
         assertThat(therapy.getTimeElapsedSinceLastEvent("dinner", now)).isEqualTo(-1L)
     }
+    @Test
+    fun stopMatchesOnlyLiveCommands() {
+        val now = 100000L
+        val event = TE(type = TE.Type.NOTE, timestamp = now, duration = 60000L, note = "Breakfast", glucoseUnit = GlucoseUnit.MGDL)
+        for (alias in listOf("High Carb", "high_carb", "Breakfast", "BFAST", "Lunch", "Dinner")) {
+            assertThat(Therapy.canStop(event.copy(note = alias), now)).isTrue()
+        }
+        assertThat(Therapy.canStop(event.copy(note = "after lunch"), now)).isFalse()
+        assertThat(Therapy.canStop(event, now - 1)).isFalse()
+        assertThat(Therapy.canStop(event, now + 60000)).isFalse()
+        therapy.setCachedEventsForTest(listOf(event.copy(note = "AIMI_CONTEXT:1:UnannouncedMeal")))
+        assertThat(therapy.getTimeElapsedSinceLastEvent("meal", now)).isEqualTo(-1L)
+    }
 }

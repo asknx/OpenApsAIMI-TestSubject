@@ -6,7 +6,7 @@ import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.rx.AapsSchedulers
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextIntent.*
 import app.aaps.core.data.ue.Action
@@ -53,7 +53,7 @@ import kotlin.time.Duration.Companion.minutes
 class ContextManager @Inject constructor(
     private val contextLLMClient: ContextLLMClient,
     private val contextParser: ContextParser,
-    private val sp: SP,
+    private val preferences: Preferences,
     internal val aapsLogger: AAPSLogger,  // Internal for inline functions
     private val persistenceLayer: PersistenceLayer,  // For NS sync
     private val dateUtil: DateUtil,
@@ -61,6 +61,15 @@ class ContextManager @Inject constructor(
 ) {
     
     // Thread-safe storage (internal for inline functions)
+    internal data class LoopImpact(
+        val snapshot: ContextSnapshot,
+        val influence: ContextInfluenceEngine.ContextInfluence,
+        val smbPaused: Boolean,
+        val intervalAdded: Int
+    )
+
+    @Volatile internal var lastImpact: LoopImpact? = null
+
     internal val activeIntents = ConcurrentHashMap<String, ContextIntent>()
     
     // Auto-increment ID
@@ -83,14 +92,14 @@ class ContextManager @Inject constructor(
                             if (parts.size == 3) {
                                 val intentId = parts[1]
                                 val intentJson = parts[2]
-                                aapsLogger.debug(LTag.APS, "[ContextManager] Parsing AIMI context from DB: $intentId")
+                                aapsLogger.debug(LTag.APS, "[ContextManager] Parsing stored context")
                                 val intent = ContextIntentDeserializer.deserialize(intentJson, aapsLogger)
                                 if (intent != null) {
                                     injectContextFromNS(intentId, intent)
                                 }
                             }
                         } catch (e: Exception) {
-                            aapsLogger.error(LTag.APS, "[ContextManager] Error parsing AIMI_CONTEXT: ${e.message}", e)
+                            aapsLogger.error(LTag.APS, "[ContextManager] Error parsing context record")
                         }
                     }
                 }
@@ -117,7 +126,7 @@ class ContextManager @Inject constructor(
             return emptyList()
         }
         
-        aapsLogger.info(LTag.APS, "[ContextManager] Adding intent: '$userText'")
+        aapsLogger.info(LTag.APS, "[ContextManager] Processing user context")
         
         // Try LLM if enabled
         val intents = if (shouldUseLLM() || forceLLM) {
@@ -133,7 +142,7 @@ class ContextManager @Inject constructor(
                     contextParser.parse(userText)
                 }
             } catch (e: Exception) {
-                aapsLogger.error(LTag.APS, "[ContextManager] LLM failed: ${e.message}, using offline")
+                aapsLogger.error(LTag.APS, "[ContextManager] LLM failed, using offline parser")
                 contextParser.parse(userText)
             }
         } else {
@@ -147,14 +156,14 @@ class ContextManager @Inject constructor(
             val id = generateId()
             activeIntents[id] = intent
             ids.add(id)
-            aapsLogger.debug(LTag.APS, "[ContextManager] Stored intent $id: $intent")
+
             
             // Sync to Nightscout via TherapyEvent wrapper
             syncContextToNS(id, intent)
         }
         
         if (ids.isEmpty()) {
-            aapsLogger.warn(LTag.APS, "[ContextManager] No intents parsed from: '$userText'")
+
         }
         
         // Cleanup expired and SAVE
@@ -178,7 +187,7 @@ class ContextManager @Inject constructor(
         customDuration: kotlin.time.Duration? = null,
         customIntensity: Intensity? = null
     ): String {
-        aapsLogger.info(LTag.APS, "[ContextManager] Adding preset: ${preset.displayName}")
+        aapsLogger.info(LTag.APS, "[ContextManager] Adding preset")
         
         var intent = contextParser.parsePreset(preset)
         
@@ -213,7 +222,7 @@ class ContextManager @Inject constructor(
         val id = generateId()
         activeIntents[id] = intent
         
-        aapsLogger.debug(LTag.APS, "[ContextManager] Stored preset $id: $intent")
+        aapsLogger.debug(LTag.APS, "[ContextManager] Stored preset")
         
         syncContextToNS(id, intent)
 
@@ -241,9 +250,9 @@ class ContextManager @Inject constructor(
             managerScope.launch {
                 try {
                     persistenceLayer.invalidateTherapyEventsWithNote("AIMI_CONTEXT:$id", Action.TREATMENT, Sources.Aaps)
-                    aapsLogger.debug(LTag.APS, "[ContextManager] Synced invalidation for $id")
+                    aapsLogger.debug(LTag.APS, "[ContextManager] Invalidated local context record")
                 } catch (e: Exception) {
-                    aapsLogger.error(LTag.APS, "[ContextManager] Failed to invalidate sync record for $id: ${e.message}")
+                    aapsLogger.error(LTag.APS, "[ContextManager] Failed to invalidate context record")
                 }
             }
             
@@ -286,9 +295,9 @@ class ContextManager @Inject constructor(
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 persistenceLayer.invalidateTherapyEventsWithNote("AIMI_CONTEXT:", Action.TREATMENT, Sources.Aaps)
-                aapsLogger.debug(LTag.APS, "[ContextManager] Synced invalidation for all contexts")
+                aapsLogger.debug(LTag.APS, "[ContextManager] Invalidated local context records")
             } catch (e: Exception) {
-                aapsLogger.error(LTag.APS, "[ContextManager] Failed to invalidate all sync records: ${e.message}")
+                aapsLogger.error(LTag.APS, "[ContextManager] Failed to invalidate context records")
             }
         }
     }
@@ -371,16 +380,16 @@ class ContextManager @Inject constructor(
      * Check if context module is enabled.
      */
     fun isEnabled(): Boolean {
-        return sp.getBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextEnabled.key, false)
+        return preferences.get(app.aaps.core.keys.BooleanKey.OApsAIMIContextEnabled)
     }
     
     // Private helpers
     
     private fun shouldUseLLM(): Boolean {
-        if (!sp.getBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled.key, false)) {
+        if (!preferences.get(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled)) {
             return false
         }
-        return AimiLlmConfigResolver.resolve(sp).isConfigured()
+        return AimiLlmConfigResolver.resolve(preferences).isConfigured()
     }
     
     @Synchronized
@@ -433,16 +442,16 @@ class ContextManager @Inject constructor(
                 jsonArray.put(obj)
             }
             
-            sp.putString(app.aaps.core.keys.StringKey.OApsAIMIContextStorage.key, jsonArray.toString())
+            preferences.put(app.aaps.core.keys.StringKey.OApsAIMIContextStorage, jsonArray.toString())
             
         } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextManager] Save failed: ${e.message}")
+            aapsLogger.error(LTag.APS, "[ContextManager] Could not save contexts")
         }
     }
 
     private fun loadFromStorage() {
         try {
-            val jsonStr = sp.getString(app.aaps.core.keys.StringKey.OApsAIMIContextStorage.key, "")
+            val jsonStr = (preferences.getIfExists(app.aaps.core.keys.StringKey.OApsAIMIContextStorage) ?: "")
             if (jsonStr.isBlank()) return
             
             val jsonArray = org.json.JSONArray(jsonStr)
@@ -526,7 +535,7 @@ class ContextManager @Inject constructor(
                         activeIntents[id] = intent
                     }
                 } catch (e: Exception) {
-                    aapsLogger.warn(LTag.APS, "[ContextManager] Failed to restore intent $id: ${e.message}")
+                    aapsLogger.warn(LTag.APS, "[ContextManager] Failed to restore context record")
                 }
             }
             
@@ -539,7 +548,7 @@ class ContextManager @Inject constructor(
             aapsLogger.info(LTag.APS, "[ContextManager] Restored ${activeIntents.size} intents from storage")
             
         } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextManager] Load failed: ${e.message}")
+            aapsLogger.error(LTag.APS, "[ContextManager] Could not load contexts")
         }
     }
     
@@ -563,19 +572,19 @@ class ContextManager @Inject constructor(
                 duration = intent.durationMs
             )
             
-            aapsLogger.debug(LTag.APS, "[ContextManager] Syncing context $intentId to NS")
+            aapsLogger.debug(LTag.APS, "[ContextManager] Saving local context record")
             
             managerScope.launch {
                 try {
                     persistenceLayer.insertOrUpdateTherapyEvent(therapyEvent)
-                    aapsLogger.info(LTag.APS, "[ContextManager] ✅ Context $intentId synced to NS")
+                    aapsLogger.info(LTag.APS, "[ContextManager] Saved local context record")
                 } catch (error: Exception) {
-                    aapsLogger.error(LTag.APS, "[ContextManager] ❌ Failed to sync context $intentId: $error")
+                    aapsLogger.error(LTag.APS, "[ContextManager] Failed to save local context record")
                 }
             }
                 
         } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextManager] Exception syncing context $intentId", e)
+            aapsLogger.error(LTag.APS, "[ContextManager] Local context write failed")
         }
     }
     
@@ -634,12 +643,12 @@ class ContextManager @Inject constructor(
     fun injectContextFromNS(intentId: String, intent: ContextIntent) {
         // Check if already exists (deduplication)
         if (activeIntents.containsKey(intentId)) {
-            aapsLogger.debug(LTag.APS, "[ContextManager] Context $intentId already exists, skipping NS injection")
+            aapsLogger.debug(LTag.APS, "[ContextManager] Skipping previously imported context")
             return
         }
         
         activeIntents[intentId] = intent
-        aapsLogger.info(LTag.APS, "[ContextManager] ✅ Injected context from NS: $intentId -> $intent")
+        aapsLogger.info(LTag.APS, "[ContextManager] Imported context")
         
         saveToStorage()
     }

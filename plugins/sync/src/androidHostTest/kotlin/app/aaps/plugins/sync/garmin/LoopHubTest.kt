@@ -249,10 +249,14 @@ class LoopHubTest : TestBase() {
 
     @Test
     fun testConnectPump() = runTest {
-        whenever(persistenceLayer.cancelCurrentRunningMode(clock.millis(), Action.RECONNECT, Sources.Garmin)).thenReturn(PersistenceLayer.TransactionResult())
+        val profile = mock<EffectiveProfile>()
+        whenever(profileFunction.getProfile()).thenReturn(profile)
         loopHub.connectPump()
-        verify(persistenceLayer).cancelCurrentRunningMode(clock.millis(), Action.RECONNECT, Sources.Garmin)
-        verify(commandQueue).cancelTempBasal(enforceNew = true, autoForced = false)
+        verify(profileFunction).getProfile()
+        verify(loop).handleRunningModeChange(
+            durationInMinutes = 0, profile = profile, newRM = RM.Mode.CLOSED_LOOP, action = Action.RECONNECT,
+            source = Sources.Garmin, listValues = listOf()
+        )
     }
 
     @Test

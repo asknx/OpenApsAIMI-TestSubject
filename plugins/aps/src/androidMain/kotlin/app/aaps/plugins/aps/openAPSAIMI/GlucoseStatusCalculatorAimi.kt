@@ -39,7 +39,7 @@ class GlucoseStatusCalculatorAimi @Inject constructor(
     private val deltaCalculator: DeltaCalculator,
     private val preferences: Preferences
 ) {
-    private object Defaults {
+    internal object Defaults {
         const val FRESHNESS_MIN = 7L
         const val SERIES_GAP_MIN = 13L
         const val FIT_GAP_MIN = 9L

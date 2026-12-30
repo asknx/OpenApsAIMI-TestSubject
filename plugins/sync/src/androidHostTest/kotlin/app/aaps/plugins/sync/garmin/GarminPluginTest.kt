@@ -409,6 +409,9 @@ class GarminPluginTest : TestBaseWithProfile() {
         val params = createHeartRate(88).toMutableMap().apply { putAll(createSteps()) }
         val uri = createUri(params)
         gp.onGetBloodGlucose(uri)
+        verify(loopHub).getGlucoseValues(from, true)
+        verify(loopHub).glucoseUnit
+        verify(loopHub).isConnected
         verify(loopHub).storeHeartRate(
             Instant.ofEpochSecond(params["hrStart"] as Long),
             Instant.ofEpochSecond(params["hrEnd"] as Long),

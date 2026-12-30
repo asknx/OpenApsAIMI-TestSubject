@@ -1,6 +1,6 @@
 package app.aaps.plugins.aps.openAPSAIMI.llm
 
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.StringKey
 
 /**
@@ -59,38 +59,38 @@ object AimiLlmConfigResolver {
         }
     }
 
-    fun resolve(sp: SP): ResolvedConfig {
-        val provider = parseProvider(sp.getString(StringKey.AimiAdvisorProvider.key, "GEMINI"))
+    fun resolve(preferences: Preferences): ResolvedConfig {
+        val provider = parseProvider((preferences.getIfExists(StringKey.AimiAdvisorProvider) ?: "GEMINI"))
         val apiKey = when (provider) {
-            Provider.GEMINI -> sp.getString(StringKey.AimiAdvisorGeminiKey.key, "")
-            Provider.OPENAI -> sp.getString(StringKey.AimiAdvisorOpenAIKey.key, "")
-            Provider.DEEPSEEK -> sp.getString(StringKey.AimiAdvisorDeepSeekKey.key, "")
-            Provider.CLAUDE -> sp.getString(StringKey.AimiAdvisorClaudeKey.key, "")
-            Provider.GLM -> sp.getString(StringKey.AimiAdvisorGlmKey.key, "")
-            Provider.GROK -> sp.getString(StringKey.AimiAdvisorGrokKey.key, "")
-            Provider.OPENROUTER -> sp.getString(StringKey.AimiAdvisorOpenRouterKey.key, "")
-            Provider.GROQ -> sp.getString(StringKey.AimiAdvisorGroqKey.key, "")
-            Provider.CUSTOM -> sp.getString(StringKey.AimiAdvisorCustomKey.key, "")
+            Provider.GEMINI -> (preferences.getIfExists(StringKey.AimiAdvisorGeminiKey) ?: "")
+            Provider.OPENAI -> (preferences.getIfExists(StringKey.AimiAdvisorOpenAIKey) ?: "")
+            Provider.DEEPSEEK -> (preferences.getIfExists(StringKey.AimiAdvisorDeepSeekKey) ?: "")
+            Provider.CLAUDE -> (preferences.getIfExists(StringKey.AimiAdvisorClaudeKey) ?: "")
+            Provider.GLM -> (preferences.getIfExists(StringKey.AimiAdvisorGlmKey) ?: "")
+            Provider.GROK -> (preferences.getIfExists(StringKey.AimiAdvisorGrokKey) ?: "")
+            Provider.OPENROUTER -> (preferences.getIfExists(StringKey.AimiAdvisorOpenRouterKey) ?: "")
+            Provider.GROQ -> (preferences.getIfExists(StringKey.AimiAdvisorGroqKey) ?: "")
+            Provider.CUSTOM -> (preferences.getIfExists(StringKey.AimiAdvisorCustomKey) ?: "")
         }.trim()
 
         val model = when (provider) {
-            Provider.GEMINI -> sp.getString(StringKey.AimiAdvisorModelGemini.key, "").ifBlank { provider.defaultModel }
-            Provider.OPENAI -> sp.getString(StringKey.AimiAdvisorModelOpenAI.key, "").ifBlank { provider.defaultModel }
-            Provider.DEEPSEEK -> sp.getString(StringKey.AimiAdvisorModelDeepSeek.key, "").ifBlank { provider.defaultModel }
-            Provider.CLAUDE -> sp.getString(StringKey.AimiAdvisorModelClaude.key, "").ifBlank { provider.defaultModel }
-            Provider.GLM -> sp.getString(StringKey.AimiAdvisorModelGlm.key, "").ifBlank { provider.defaultModel }
-            Provider.GROK -> sp.getString(StringKey.AimiAdvisorModelGrok.key, "").ifBlank { provider.defaultModel }
-            Provider.OPENROUTER -> sp.getString(StringKey.AimiAdvisorModelOpenRouter.key, "").ifBlank { provider.defaultModel }
-            Provider.GROQ -> sp.getString(StringKey.AimiAdvisorModelGroq.key, "").ifBlank { provider.defaultModel }
+            Provider.GEMINI -> (preferences.getIfExists(StringKey.AimiAdvisorModelGemini) ?: "").ifBlank { provider.defaultModel }
+            Provider.OPENAI -> (preferences.getIfExists(StringKey.AimiAdvisorModelOpenAI) ?: "").ifBlank { provider.defaultModel }
+            Provider.DEEPSEEK -> (preferences.getIfExists(StringKey.AimiAdvisorModelDeepSeek) ?: "").ifBlank { provider.defaultModel }
+            Provider.CLAUDE -> (preferences.getIfExists(StringKey.AimiAdvisorModelClaude) ?: "").ifBlank { provider.defaultModel }
+            Provider.GLM -> (preferences.getIfExists(StringKey.AimiAdvisorModelGlm) ?: "").ifBlank { provider.defaultModel }
+            Provider.GROK -> (preferences.getIfExists(StringKey.AimiAdvisorModelGrok) ?: "").ifBlank { provider.defaultModel }
+            Provider.OPENROUTER -> (preferences.getIfExists(StringKey.AimiAdvisorModelOpenRouter) ?: "").ifBlank { provider.defaultModel }
+            Provider.GROQ -> (preferences.getIfExists(StringKey.AimiAdvisorModelGroq) ?: "").ifBlank { provider.defaultModel }
             Provider.CUSTOM -> {
-                val manual = sp.getString(StringKey.AimiAdvisorModelCustomManual.key, "").trim()
+                val manual = (preferences.getIfExists(StringKey.AimiAdvisorModelCustomManual) ?: "").trim()
                 if (manual.isNotBlank()) manual
-                else sp.getString(StringKey.AimiAdvisorModelCustom.key, "").ifBlank { provider.defaultModel }
+                else (preferences.getIfExists(StringKey.AimiAdvisorModelCustom) ?: "").ifBlank { provider.defaultModel }
             }
         }.trim()
 
         val customUrl = if (provider == Provider.CUSTOM) {
-            sp.getString(StringKey.AimiAdvisorCustomUrl.key, "").trim().ifBlank { null }
+            (preferences.getIfExists(StringKey.AimiAdvisorCustomUrl) ?: "").trim().ifBlank { null }
         } else {
             null
         }

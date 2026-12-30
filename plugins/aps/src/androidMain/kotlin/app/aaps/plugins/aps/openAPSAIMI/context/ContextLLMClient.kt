@@ -2,7 +2,7 @@
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.openAPSAIMI.advisor.AiCoachingService
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextIntent.*
 import app.aaps.plugins.aps.openAPSAIMI.llm.AimiLlmConfigResolver
@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.minutes
 @SingleIn(AppScope::class)
 class ContextLLMClient @Inject constructor(
     private val aiCoachingService: AiCoachingService,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger,
     private val context: android.content.Context,
     private val geminiOAuthManager: app.aaps.plugins.aps.openAPSAIMI.llm.gemini.GeminiOAuthManager
@@ -274,16 +274,16 @@ Output: [{"type":"Alcohol","intensity":"MEDIUM","durationMinutes":720,"confidenc
         if (userText.isBlank()) return emptyList()
         lastError = null
 
-        val config = AimiLlmConfigResolver.resolve(sp)
+        val config = AimiLlmConfigResolver.resolve(preferences)
         if (!config.hasValidEndpoint()) {
             val err = "Custom Endpoint URL is not configured in AIMI Advisor settings"
-            aapsLogger.error(LTag.APS, "[ContextLLM] $err")
+            aapsLogger.error(LTag.APS, "[ContextLLM] Request error")
             lastError = err
             return emptyList()
         }
         if (!config.isConfigured()) {
             val err = "API key not configured for ${config.provider.id}"
-            aapsLogger.error(LTag.APS, "[ContextLLM] $err")
+            aapsLogger.error(LTag.APS, "[ContextLLM] Request error")
             lastError = err
             return emptyList()
         }
@@ -304,7 +304,7 @@ Output: [{"type":"Alcohol","intensity":"MEDIUM","durationMinutes":720,"confidenc
             )
 
             if (llmResponse.startsWith("Erreur") || llmResponse.startsWith("[Provider:")) {
-                aapsLogger.error(LTag.APS, "[ContextLLM] Service error: $llmResponse")
+                aapsLogger.error(LTag.APS, "[ContextLLM] Service error")
                 lastError = llmResponse
                 return emptyList()
             }
@@ -317,7 +317,7 @@ Output: [{"type":"Alcohol","intensity":"MEDIUM","durationMinutes":720,"confidenc
             }
             parsed
         } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextLLM] LLM parsing failed: ${e.message}", e)
+            aapsLogger.error(LTag.APS, "[ContextLLM] LLM parsing failed")
             if (lastError == null) {
                 lastError = e.message ?: e.toString()
             }

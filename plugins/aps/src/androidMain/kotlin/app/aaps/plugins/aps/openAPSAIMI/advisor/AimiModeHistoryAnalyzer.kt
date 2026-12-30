@@ -44,10 +44,15 @@ object AimiModeHistoryAnalyzer {
             val suggestedPrebolus2Units: Double,
             val suggestedDurationMin: Int,
             val profileIc: Double,
+            val profileIsfMgDl: Double,
             val maxBolusLimit: Double,
             val wasSafetyClamped: Boolean
         ) : AnalysisResult()
     }
+
+    internal fun canApply(s: AnalysisResult.Suggestion, ic: Double, isf: Double, limit: Double): Boolean =
+        validProfile(ic, isf, limit) && ic == s.profileIc && isf == s.profileIsfMgDl &&
+            s.suggestedPrebolus1Units + s.suggestedPrebolus2Units <= minOf(limit, s.maxBolusLimit) + 1e-9
 
     private const val MIN_MEAL_CARBS_GRAMS = 5.0
     private const val DEFAULT_MIN_MEALS = 3
@@ -64,6 +69,9 @@ object AimiModeHistoryAnalyzer {
     const val DEFAULT_LOOKBACK_DAYS = 14
     val SUPPORTED_LOOKBACK_DAYS = listOf(14, 21, 30)
 
+    internal fun validProfile(ic: Double, isf: Double, limit: Double) =
+        ic.isFinite() && ic > 0.1 && isf.isFinite() && isf > 1.0 && limit.isFinite() && limit > 0.0
+
     fun analyze(
         mode: ModeCategory,
         carbs: List<CA>,
@@ -79,24 +87,40 @@ object AimiModeHistoryAnalyzer {
         highCarbThresholdGrams: Double = DEFAULT_HIGH_CARB_THRESHOLD_G
     ): AnalysisResult {
         val safeDays = lookbackDays.coerceIn(7, 60)
-        val safeIc = profileIc.takeIf { it > 0.1 && it.isFinite() } ?: 10.0
-        val safeIsf = profileIsfMgDl.takeIf { it > 1.0 && it.isFinite() } ?: 50.0
-        val safeMaxBolus = maxBolus.coerceIn(0.1, 20.0)
+        require(validProfile(profileIc, profileIsfMgDl, maxBolus))
+        require(minMeals > 0 && highCarbThresholdGrams.isFinite() && highCarbThresholdGrams > 0)
+        val safeIc = profileIc
+        val safeIsf = profileIsfMgDl
+        val safeMaxBolus = maxBolus.coerceAtMost(20.0)
         val windowStartMs = nowMs - TimeUnit.DAYS.toMillis(safeDays.toLong())
 
         val cal = Calendar.getInstance(timeZone)
-        val validCarbs = carbs.filter { it.isValid && it.amount >= MIN_MEAL_CARBS_GRAMS && it.timestamp in windowStartMs..nowMs }
-        val validBoluses = boluses.filter { it.isValid && it.type == BS.Type.NORMAL && !it.isBasalInsulin && it.amount > 0.0 }
+        val validCarbs = carbs.filter { it.isValid && it.amount.isFinite() && it.amount >= MIN_MEAL_CARBS_GRAMS && it.timestamp in windowStartMs..nowMs }
+        val validBoluses = boluses.filter { it.isValid && it.type == BS.Type.NORMAL && !it.isBasalInsulin && it.amount.isFinite() && it.amount > 0.0 && it.timestamp <= nowMs }
         val validBg = bgReadings.filter { it.isValid && it.value in 39.0..500.0 }.sortedBy { it.timestamp }
 
-        val clustered = validCarbs.filter { ca ->
+        fun inMode(ca: CA): Boolean {
             cal.timeInMillis = ca.timestamp
             val hour = cal.get(Calendar.HOUR_OF_DAY)
-            when (mode) {
+            return when (mode) {
                 ModeCategory.HIGHCARB -> ca.amount >= highCarbThresholdGrams
                 else -> hour in mode.startHourInclusive..mode.endHourInclusive
             }
         }
+
+        // Nearby split entries count once. Assign each bolus to its nearest meal only.
+        val grouped = mutableListOf<CA>()
+        for (entry in validCarbs.sortedBy { it.timestamp }) {
+            val last = grouped.lastOrNull()
+            if (last != null && entry.timestamp - last.timestamp <= PREBOLUS_SEARCH_BEFORE_MS) {
+                grouped[grouped.lastIndex] = last.copy(amount = last.amount + entry.amount)
+            } else grouped.add(entry)
+        }
+        val linked = validBoluses.groupBy { b ->
+            grouped.filter { b.timestamp in (it.timestamp - PREBOLUS_SEARCH_BEFORE_MS)..(it.timestamp + PREBOLUS_SEARCH_AFTER_MS) }
+                .minByOrNull { kotlin.math.abs(it.timestamp - b.timestamp) }?.timestamp
+        }
+        val clustered = grouped.filter { it.amount.isFinite() && inMode(it) && linked.containsKey(it.timestamp) }
 
         if (clustered.size < minMeals) {
             return AnalysisResult.InsufficientData(
@@ -114,9 +138,7 @@ object AimiModeHistoryAnalyzer {
 
         val carbAmounts = clustered.map { it.amount }.sorted()
         val mealBoluses = clustered.map { ca ->
-            val from = ca.timestamp - PREBOLUS_SEARCH_BEFORE_MS
-            val to = ca.timestamp + PREBOLUS_SEARCH_AFTER_MS
-            validBoluses.filter { it.timestamp in from..to }.sumOf { it.amount }
+            linked.getValue(ca.timestamp).sumOf { it.amount }
         }.sorted()
 
         val bgDeltas = clustered.mapNotNull { ca ->
@@ -137,6 +159,7 @@ object AimiModeHistoryAnalyzer {
 
         val medianCarbs = median(carbAmounts)
         val medianBolus = median(mealBoluses)
+        require(medianBolus.isFinite() && medianCarbs.isFinite())
         val avgDelta = if (bgDeltas.isNotEmpty()) bgDeltas.average() else null
 
         val baseTotalUnits = if (medianBolus > 0.0) {
@@ -194,8 +217,8 @@ object AimiModeHistoryAnalyzer {
             else -> baseDuration
         }
 
-        val typicalStart = if (mode == ModeCategory.HIGHCARB) mealHours.first() else mode.startHourInclusive
-        val typicalEnd = if (mode == ModeCategory.HIGHCARB) (mealHours.last() + 1).coerceAtMost(23) else mode.endHourInclusive
+        val typicalStart = mealHours.first()
+        val typicalEnd = mealHours.last() + 1
 
         return AnalysisResult.Suggestion(
             mode = mode,
@@ -210,6 +233,7 @@ object AimiModeHistoryAnalyzer {
             suggestedPrebolus2Units = finalP2,
             suggestedDurationMin = suggestedDuration,
             profileIc = safeIc,
+            profileIsfMgDl = safeIsf,
             maxBolusLimit = safeMaxBolus,
             wasSafetyClamped = wasClamped
         )

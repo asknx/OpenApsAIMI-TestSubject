@@ -1,5 +1,7 @@
 package app.aaps.plugins.aps.openAPSAIMI.permissions
 
+import app.aaps.core.keys.interfaces.PreferencesOwner
+import app.aaps.core.keys.StringNonKey
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -17,7 +19,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.health.connect.client.HealthConnectClient
 import app.aaps.plugins.aps.R
@@ -37,8 +38,6 @@ import app.aaps.plugins.aps.openAPSAIMI.sos.AIMIEmergencySosPermissionActivityMT
  */
 object SystemPermissionsHelper {
 
-    private const val PREFS_NAME = "aimi_permission_tracking"
-    private const val KEY_REQUESTED_PERMS = "requested_runtime_permissions"
 
     data class HealthConnectSnapshot(
         val available: Boolean,
@@ -295,15 +294,13 @@ object SystemPermissionsHelper {
     }
 
     fun getRequestedBefore(context: Context): Set<String> =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getStringSet(KEY_REQUESTED_PERMS, emptySet())
-            ?.toSet()
-            ?: emptySet()
+        (context.applicationContext as PreferencesOwner).preferences.get(StringNonKey.AimiRequestedPermissions)
+            .lineSequence().filter { it.isNotBlank() }.toSet()
 
+    @Synchronized
     fun markRequested(context: Context, permissions: Collection<String>) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val updated = (prefs.getStringSet(KEY_REQUESTED_PERMS, emptySet()) ?: emptySet()) + permissions
-        prefs.edit { putStringSet(KEY_REQUESTED_PERMS, updated) }
+        val updated = getRequestedBefore(context) + permissions
+        (context.applicationContext as PreferencesOwner).preferences.put(StringNonKey.AimiRequestedPermissions, updated.sorted().joinToString("\n"))
     }
 
     // === Safe deep-link launchers with ActivityNotFoundException fallbacks ===

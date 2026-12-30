@@ -71,7 +71,16 @@ object AndroidStorage {
 
     /** Opens the store, or returns it if already open. Never throws: see the class description. */
     @Synchronized
-    fun open(context: Context): Opened = opened ?: openWith(currentSetup(context)).also { opened = it }
+    fun open(context: Context): Opened = opened ?: run {
+        val current = currentSetup(context)
+        val marker = File(current.directory, "aimi.local-state.v1")
+        // A deliberate reset must not replay old credentials.
+        val reset = !File(current.directory, FILE_NAME).exists() && File(current.directory, MOVED_MARKER).exists()
+        val migration = AimiStateMigration(marker, current.readOld, reset) { name ->
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).all
+        }
+        openWith(current, migration).also { opened = it }
+    }
 
     /**
      * Sets the unreadable store aside and removes its key, so the next start begins with empty settings. The
@@ -88,7 +97,7 @@ object AndroidStorage {
         if (opened == null) opened = Opened(store, null, emptyList(), null)
     }
 
-    internal fun openWith(setup: Setup): Opened {
+    internal fun openWith(setup: Setup, aimi: AimiStateMigration? = null): Opened {
         setup.directory.mkdirs()
         val notes = mutableListOf<String>()
         val storeFile = File(setup.directory, FILE_NAME)
@@ -96,7 +105,7 @@ object AndroidStorage {
         val migration = SharedPreferencesMigration(setup.oldFile, setup.readOld, storeFile, cipher, File(setup.directory, MOVED_MARKER)) { notes += it }
         val job = SupervisorJob()
         return try {
-            val store = openEncryptedStore(storeFile.absolutePath, cipher, listOf(migration), CoroutineScope(Dispatchers.IO + job)) { onSaveFailure(it) }
+            val store = openEncryptedStore(storeFile.absolutePath, cipher, listOfNotNull(migration, aimi), CoroutineScope(Dispatchers.IO + job)) { onSaveFailure(it) }
             Opened(store, null, notes, job)
         } catch (e: Exception) {
             // Shut the failed DataStore down completely: a second open of the same file - after "Start

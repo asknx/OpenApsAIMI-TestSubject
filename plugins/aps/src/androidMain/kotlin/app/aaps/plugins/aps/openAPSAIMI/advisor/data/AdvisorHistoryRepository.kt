@@ -1,7 +1,7 @@
 package app.aaps.plugins.aps.openAPSAIMI.advisor.data
 
-import android.content.Context
-import android.content.SharedPreferences
+import app.aaps.core.keys.interfaces.Preferences
+import app.aaps.core.keys.StringNonKey
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.util.Collections
@@ -10,11 +10,8 @@ import java.util.Collections
  * Tracks the history of actions applied via the AIMI Advisor.
  * Helps prevent "ping-pong" advice by providing context about recent changes.
  */
-class AdvisorHistoryRepository(context: Context) {
+class AdvisorHistoryRepository(private val preferences: Preferences) {
 
-    private val PREF_NAME = "AimiAdvisorHistory"
-    private val KEY_HISTORY = "history_log"
-    private val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     private val gson = Gson()
 
     data class AdvisorActionLog(
@@ -61,7 +58,7 @@ class AdvisorHistoryRepository(context: Context) {
     }
 
     private fun loadHistory(): List<AdvisorActionLog> {
-        val json = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
+        val json = preferences.getIfExists(StringNonKey.AimiAdvisorHistory) ?: return emptyList()
         val type = object : TypeToken<List<AdvisorActionLog>>() {}.type
         return try {
             gson.fromJson(json, type)
@@ -72,6 +69,6 @@ class AdvisorHistoryRepository(context: Context) {
 
     private fun saveHistory(list: List<AdvisorActionLog>) {
         val json = gson.toJson(list)
-        prefs.edit().putString(KEY_HISTORY, json).apply()
+        preferences.put(StringNonKey.AimiAdvisorHistory, json)
     }
 }

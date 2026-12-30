@@ -11,7 +11,7 @@ import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventNewBG
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.BooleanKey
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
@@ -23,7 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
-import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.delay
 
 /**
  * Exports blood glucose readings from AAPS (including GlucodataMinutePlugin and all other CGM sources)
@@ -38,7 +38,7 @@ class HealthConnectBgExporter @Inject constructor(
     private val context: Context,
     private val rxBus: RxBus,
     private val persistenceLayer: PersistenceLayer,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
     companion object {
@@ -55,7 +55,6 @@ class HealthConnectBgExporter @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var collectorJob: Job? = null
-    private val lastExportedTimestamp = AtomicLong(0L)
 
     private val healthConnectClient: HealthConnectClient? by lazy {
         try {
@@ -63,7 +62,7 @@ class HealthConnectBgExporter @Inject constructor(
                 HealthConnectClient.getOrCreate(context)
             } else null
         } catch (e: Exception) {
-            aapsLogger.warn(LTag.APS, "[$TAG] Health Connect client unavailable: ${e.message}")
+            aapsLogger.warn(LTag.APS, "[$TAG] Health Connect client unavailable: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -72,7 +71,7 @@ class HealthConnectBgExporter @Inject constructor(
         stop()
         collectorJob = scope.launch {
             rxBus.toFlow(EventNewBG::class).collect { event ->
-                if (!sp.getBoolean(BooleanKey.AimiHealthConnectWriteBgEnable.key, false)) {
+                if (!preferences.get(BooleanKey.AimiHealthConnectWriteBgEnable)) {
                     return@collect
                 }
                 exportReading(event.glucoseValueTimestamp)
@@ -87,7 +86,7 @@ class HealthConnectBgExporter @Inject constructor(
     }
 
     fun isEnabled(): Boolean =
-        sp.getBoolean(BooleanKey.AimiHealthConnectWriteBgEnable.key, false)
+        preferences.get(BooleanKey.AimiHealthConnectWriteBgEnable)
 
     private suspend fun exportReading(requestedTimestampMs: Long?) {
         val client = healthConnectClient ?: return
@@ -100,21 +99,13 @@ class HealthConnectBgExporter @Inject constructor(
             val now = System.currentTimeMillis()
             val windowStart = (requestedTimestampMs ?: now) - 10 * 60_000L
             val windowEnd = (requestedTimestampMs ?: now) + 60_000L
-            val readings = persistenceLayer.getBgReadingsDataFromTimeToTime(windowStart, windowEnd, false)
-            val reading = if (requestedTimestampMs != null) {
-                readings.firstOrNull { it.timestamp == requestedTimestampMs } ?: readings.firstOrNull()
-            } else {
-                readings.firstOrNull()
+            suspend fun lookup() = persistenceLayer.getBgReadingsDataFromTimeToTime(windowStart, windowEnd, false)
+                .firstOrNull { it.isValid && (requestedTimestampMs == null || it.timestamp == requestedTimestampMs) }
+            val reading = lookup() ?: run {
+                delay(500L)
+                lookup()
             } ?: return
-
-            if (!isValidBgForExport(reading.value)) {
-                return
-            }
-
-            val prev = lastExportedTimestamp.get()
-            if (reading.timestamp <= prev) {
-                return
-            }
+            if (!isEnabled() || !isValidBgForExport(reading.value)) return
 
             val instant = Instant.ofEpochMilli(reading.timestamp)
             val zoneOffset = ZoneId.systemDefault().rules.getOffset(instant)
@@ -127,19 +118,16 @@ class HealthConnectBgExporter @Inject constructor(
                 relationToMeal = BloodGlucoseRecord.RELATION_TO_MEAL_UNKNOWN,
                 metadata = Metadata(
                     clientRecordId = buildClientRecordId(reading.timestamp),
-                    clientRecordVersion = 1L
+                    clientRecordVersion = maxOf(1L, reading.dateCreated) + reading.version.coerceAtLeast(0).toLong()
                 )
             )
             client.insertRecords(listOf(record))
-            lastExportedTimestamp.updateAndGet { current -> maxOf(current, reading.timestamp) }
-            aapsLogger.debug(
-                LTag.APS,
-                "[$TAG] Exported BG=${reading.value.toInt()} mg/dL ts=${reading.timestamp}"
-            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: SecurityException) {
-            aapsLogger.warn(LTag.APS, "[$TAG] Missing WRITE_BLOOD_GLUCOSE permission: ${e.message}")
+            aapsLogger.warn(LTag.APS, "[$TAG] Missing WRITE_BLOOD_GLUCOSE permission: ${e.javaClass.simpleName}")
         } catch (e: Exception) {
-            aapsLogger.warn(LTag.APS, "[$TAG] Failed to export BG to Health Connect: ${e.message}")
+            aapsLogger.warn(LTag.APS, "[$TAG] Failed to export BG to Health Connect: ${e.javaClass.simpleName}")
         }
     }
 }

@@ -102,7 +102,7 @@ class GlucodataMinutePlugin(
 
         val rejection = validate(payload, now)
         if (rejection != null) {
-            aapsLogger.debug(LTag.BGSOURCE, "GlucodataMinute: dropped reading - $rejection")
+            aapsLogger.debug(LTag.BGSOURCE, "GlucodataMinute: dropped invalid reading")
             return@withLock false
         }
 
@@ -112,7 +112,7 @@ class GlucodataMinutePlugin(
 
         val dedupRejection = deduplicator.check(serial, timeMillis)
         if (dedupRejection != null) {
-            aapsLogger.debug(LTag.BGSOURCE, "GlucodataMinute: dropped reading - $dedupRejection")
+            aapsLogger.debug(LTag.BGSOURCE, "GlucodataMinute: dropped duplicate reading")
             return@withLock false
         }
 
@@ -131,18 +131,11 @@ class GlucodataMinutePlugin(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            aapsLogger.error(LTag.BGSOURCE, "GlucodataMinute: failed to insert SGV $mgdl at $timeMillis (serial=$serial)", e)
+            aapsLogger.error(LTag.BGSOURCE, "GlucodataMinute: failed to insert SGV", e)
             return@withLock false
         }
 
         deduplicator.recordAccepted(serial, timeMillis)
-        logOptionalIobCob(payload)
-        aapsLogger.info(
-            LTag.BGSOURCE,
-            "GlucodataMinute: accepted SGV=$mgdl mg/dL ts=$timeMillis serial=${serial ?: ""} " +
-                "trend=$trendArrow rate=${payload.rate} alarm=${payload.alarm}"
-        )
-
         try {
             rxBus.send(EventNewBG(gv.timestamp))
             rxBus.send(EventRefreshOverview("GlucodataMinutePlugin", now = true))
@@ -150,16 +143,6 @@ class GlucodataMinutePlugin(
             aapsLogger.error(LTag.BGSOURCE, "GlucodataMinute: error sending EventNewBG/EventRefreshOverview", e)
         }
         true
-    }
-
-    private fun logOptionalIobCob(payload: GlucodataPayload) {
-        if (payload.iob != null || payload.eIob != null || payload.cob != null) {
-            aapsLogger.debug(
-                LTag.BGSOURCE,
-                "GlucodataMinute metadata: IOB=${payload.iob} eIOB=${payload.eIob} COB=${payload.cob} " +
-                    "iobCobTime=${payload.iobCobTime}"
-            )
-        }
     }
 
     /**
@@ -256,6 +239,7 @@ class GlucodataMinutePlugin(
             if (timeMillis <= 0L) {
                 return "invalid timestamp ($timeMillis <= 0)"
             }
+            if (now - timeMillis > 600_000L) return "stale live reading"
             if (timeMillis > now + MAX_FUTURE_SKEW_MS) {
                 return "future timestamp ($timeMillis > now+$MAX_FUTURE_SKEW_MS [$now])"
             }

@@ -1,10 +1,11 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.steps
 
+import app.aaps.core.keys.BooleanNonKey
 import app.aaps.core.data.model.SC
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.openAPSAIMI.StepService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,7 @@ import dev.zacsweers.metro.AppScope
 @SingleIn(AppScope::class)
 class AIMIPhoneStepsSyncServiceMTR @Inject constructor(
     private val persistenceLayer: PersistenceLayer,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
     
@@ -44,7 +45,6 @@ class AIMIPhoneStepsSyncServiceMTR @Inject constructor(
         private const val TAG = "PhoneStepsSync"
         private const val SYNC_INTERVAL_MS = 5 * 60 * 1000L // 5 minutes
         private const val SOURCE_DEVICE = "PhoneSensor"
-        private const val PREF_KEY_ENABLED = "aimi_phone_steps_sync_enable"
     }
     
     private val disposable = CompositeDisposable()
@@ -143,6 +143,6 @@ class AIMIPhoneStepsSyncServiceMTR @Inject constructor(
      * Checks if phone steps sync is enabled
      */
     private fun isEnabled(): Boolean {
-        return sp.getBoolean(PREF_KEY_ENABLED, true) // Default: enabled
+        return preferences.get(BooleanNonKey.AimiPhoneSteps) // Default: enabled
     }
 }

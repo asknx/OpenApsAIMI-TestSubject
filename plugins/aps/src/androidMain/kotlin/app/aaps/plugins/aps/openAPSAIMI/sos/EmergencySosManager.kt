@@ -1,5 +1,7 @@
 package app.aaps.plugins.aps.openAPSAIMI.sos
 
+import app.aaps.core.keys.AimiSosState
+import app.aaps.core.keys.StringNonKey
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -33,11 +35,7 @@ import kotlinx.coroutines.launch
 object EmergencySosManager {
 
     private const val TAG = "AIMI_SOS_Manager"
-    private const val SOS_PREFS = "aimi_sos_advanced_prefs"
     
-    private const val KEY_FIRST_BELOW_THRESHOLD_TIME = "first_below_threshold_time"
-    private const val KEY_LAST_ACTION_TIME = "last_action_time"
-    private const val KEY_LAST_ACTION_WAS_SMS = "last_action_was_sms"
 
     private const val OBSERVATION_WINDOW_MS = 30 * 60 * 1000L // 30 minutes for first SOS
     private const val FOLLOWUP_INTERVAL_MS = 15 * 60 * 1000L   // 15 minutes between SMS/call after first SOS
@@ -58,41 +56,38 @@ object EmergencySosManager {
         val threshold = preferences.get(IntKey.AimiEmergencySosThreshold)
         val phoneNumber = preferences.get(StringKey.AimiEmergencySosPhone).trim()
 
-        val prefs = appContext.getSharedPreferences(SOS_PREFS, Context.MODE_PRIVATE)
+        val state = AimiSosState.decode(preferences.get(StringNonKey.AimiSosState))
         
         val canSms = ContextCompat.checkSelfPermission(appContext, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         val canCall = ContextCompat.checkSelfPermission(appContext, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
 
         // Require at least one action permission, else the feature is virtually disabled
         if (!isSosEnabled || phoneNumber.isEmpty() || (!canSms && !canCall)) {
-            resetSosState(prefs)
+            resetSosState(preferences)
             return
         }
 
         // 2. BG Recovered -> Reset everything
         if (bg > threshold || bg <= 10.0) {
-            if (prefs.getLong(KEY_FIRST_BELOW_THRESHOLD_TIME, 0L) != 0L) {
+            if (state.firstBelow != 0L) {
                 Log.w(TAG, "🟢 BG ($bg) recovered above threshold ($threshold). Ending SOS tracking.")
-                resetSosState(prefs)
+                resetSosState(preferences)
             }
             return
         }
 
         // 3. BG is BELOW threshold. Track the time.
-        var firstBelowTime = prefs.getLong(KEY_FIRST_BELOW_THRESHOLD_TIME, 0L)
+        var firstBelowTime = state.firstBelow
         if (firstBelowTime == 0L) {
             // This is the first time we drop below threshold
             Log.w(TAG, "⚠️ BG dropped below threshold ($bg < $threshold). Starting 30 min trend monitoring...")
-            with(prefs.edit()) {
-                putLong(KEY_FIRST_BELOW_THRESHOLD_TIME, nowMs)
-                apply()
-            }
+            preferences.put(StringNonKey.AimiSosState, state.copy(firstBelow = nowMs).encode())
             firstBelowTime = nowMs
         }
 
         // 4. Have we waited long enough for the first action? (30 mins)
         // Skip the 30-min window ONLY IF it's the very first action AND BG is falling.
-        val lastActionTime = prefs.getLong(KEY_LAST_ACTION_TIME, 0L)
+        val lastActionTime = state.lastAction
         val isFirstAction = lastActionTime == 0L
         val forceImmediateTrigger = isFirstAction && delta < 0.0
         
@@ -111,7 +106,7 @@ object EmergencySosManager {
         // If it's the very first action (lastActionTime == 0) OR 15 mins have passed
         if (isFirstAction || nowMs - lastActionTime >= FOLLOWUP_INTERVAL_MS) {
             
-            val lastActionWasSms = prefs.getBoolean(KEY_LAST_ACTION_WAS_SMS, false)
+            val lastActionWasSms = state.wasSms
             
             // Intelligent Alternation Logic based on permissions
             val shouldSendSms = canSms && (isFirstAction || !lastActionWasSms || !canCall)
@@ -131,21 +126,13 @@ object EmergencySosManager {
                     }
                 }
                 
-                with(prefs.edit()) {
-                    putLong(KEY_LAST_ACTION_TIME, nowMs)
-                    putBoolean(KEY_LAST_ACTION_WAS_SMS, true)
-                    apply()
-                }
+                preferences.put(StringNonKey.AimiSosState, AimiSosState(firstBelowTime, nowMs, true).encode())
             } else if (doCallNow) {
                 // Last action was SMS -> Make a Call
                 Log.w(TAG, "🚨 Initiating SOS Call (BG: $bg)")
                 makeCall(appContext, phoneNumber)
                 
-                with(prefs.edit()) {
-                    putLong(KEY_LAST_ACTION_TIME, nowMs)
-                    putBoolean(KEY_LAST_ACTION_WAS_SMS, false)
-                    apply()
-                }
+                preferences.put(StringNonKey.AimiSosState, AimiSosState(firstBelowTime, nowMs, false).encode())
             }
         } else {
              val remain = (FOLLOWUP_INTERVAL_MS - (nowMs - lastActionTime)) / 60000
@@ -153,13 +140,8 @@ object EmergencySosManager {
         }
     }
 
-    private fun resetSosState(prefs: android.content.SharedPreferences) {
-        with(prefs.edit()) {
-            putLong(KEY_FIRST_BELOW_THRESHOLD_TIME, 0L)
-            putLong(KEY_LAST_ACTION_TIME, 0L)
-            putBoolean(KEY_LAST_ACTION_WAS_SMS, false)
-            apply()
-        }
+    private fun resetSosState(preferences: Preferences) {
+        preferences.remove(StringNonKey.AimiSosState)
     }
 
     @SuppressLint("MissingPermission")

@@ -87,6 +87,9 @@ class NightAlarmEngine @Inject constructor(
     private val _state = MutableStateFlow(NightAlarmRuntimeState())
     val state: StateFlow<NightAlarmRuntimeState> = _state.asStateFlow()
 
+    private var lastEvaluationOrder = 0L
+    private val evaluationOrder = java.util.concurrent.atomic.AtomicLong()
+    private var generation = 0L
     private var running = false
     private var jobs = mutableListOf<Job>()
     private var receiverRegistered = false
@@ -161,6 +164,7 @@ class NightAlarmEngine @Inject constructor(
         synchronized(lock) {
             if (!running) return
             running = false
+            generation++
         }
         jobs.forEach { it.cancel() }
         jobs.clear()
@@ -172,10 +176,12 @@ class NightAlarmEngine @Inject constructor(
     }
 
     fun evaluateNow() {
-        scope.launch { evaluateSuspend() }
+        val token = synchronized(lock) { generation }
+        scope.launch { evaluateSuspend(token) }
     }
 
-    private suspend fun evaluateSuspend() {
+    private suspend fun evaluateSuspend(token: Long = synchronized(lock) { generation }) {
+        val order = evaluationOrder.incrementAndGet()
         val now = System.currentTimeMillis()
         val config = AimiNightAlarmKeys.loadConfig(preferences)
         val pump = try { activePlugin.activePump } catch (_: Exception) { null }
@@ -186,6 +192,8 @@ class NightAlarmEngine @Inject constructor(
         val snapshot: DeliveryHealthSnapshot
         val decision: NightAlarmDecision
         synchronized(lock) {
+            if (!running || token != generation || order < lastEvaluationOrder) return
+            lastEvaluationOrder = order
             sampleReservoirLocked(now, connected = connected)
             snapshot = tracker.snapshot(now)
 
@@ -205,9 +213,8 @@ class NightAlarmEngine @Inject constructor(
                 )
             )
             applyDecisionLocked(now, config, decision, snapshot)
+            publishState(now, decision, snapshot)
         }
-
-        publishState(now, decision, snapshot)
     }
 
     fun acknowledgeNow() {
@@ -250,7 +257,7 @@ class NightAlarmEngine @Inject constructor(
     }
 
     fun stopTestAlarm() {
-        speakerPlayer.stop()
+        speakerPlayer.stopTest()
         notificationHelper.cancelTest()
         _state.value = _state.value.copy(
             testPlaying = false,
@@ -290,16 +297,12 @@ class NightAlarmEngine @Inject constructor(
     ) {
         when (decision.level) {
             AlarmLevel.NONE -> {
-                if (!speakerPlayer.isTestPlaying()) {
-                    speakerPlayer.stop()
-                }
+                speakerPlayer.stopReal()
                 notificationHelper.cancelCritical()
                 notificationHelper.cancelSoft()
             }
             AlarmLevel.SOFT_PUSH -> {
-                if (!speakerPlayer.isTestPlaying()) {
-                    speakerPlayer.stop()
-                }
+                speakerPlayer.stopReal()
                 notificationHelper.cancelCritical()
                 notificationHelper.showSoftNotification(
                     title = context.getString(R.string.night_alarm_soft_title),
@@ -309,16 +312,18 @@ class NightAlarmEngine @Inject constructor(
             AlarmLevel.CRITICAL_SIREN -> {
                 notificationHelper.cancelSoft()
                 if (decision.shouldRingNow) {
-                    policy.markRang(nowMs)
+                    val token = generation
                     notificationHelper.showCriticalNotification(
                         title = context.getString(R.string.night_alarm_critical_title),
                         body = formatReasonBody(decision, snapshot)
                     )
-                    speakerPlayer.start(config)
-                } else if (decision.isAcked || decision.snoozedUntilMs != null) {
-                    if (!speakerPlayer.isTestPlaying()) {
-                        speakerPlayer.stop()
+                    speakerPlayer.start(config) {
+                        synchronized(lock) {
+                            if (running && generation == token) policy.markRang(System.currentTimeMillis())
+                        }
                     }
+                } else if (decision.isAcked || decision.snoozedUntilMs != null) {
+                    speakerPlayer.stopReal()
                     notificationHelper.cancelCritical()
                 }
             }

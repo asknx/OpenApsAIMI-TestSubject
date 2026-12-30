@@ -170,7 +170,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
     fun `handleDirectBroadcast inserts reading for ACTION_NEW_BG_ESTIMATE`() = runBlocking {
         oApsxdriponeminuteFlow.value = true
         xdripSourcePlugin.setPluginEnabledBlocking(PluginType.BGSOURCE, true)
-        val timestamp = 1_000_000L
+        val timestamp = dateUtil.now() - 180_000L
         val bundle = BundleMock.mocked().apply {
             putLong(Intents.EXTRA_TIMESTAMP, timestamp)
             putDouble(Intents.EXTRA_BG_ESTIMATE, 135.0)
@@ -203,7 +203,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
     fun `handleDirectBroadcast inserts reading for GLUCODATA_MINUTE with mgdl`() = runBlocking {
         oApsxdriponeminuteFlow.value = true
         xdripSourcePlugin.setPluginEnabledBlocking(PluginType.BGSOURCE, true)
-        val timestamp = 1_000_000L
+        val timestamp = dateUtil.now() - 180_000L
         val bundle = BundleMock.mocked().apply {
             putLong("glucodata.Minute.Time", timestamp)
             putInt("glucodata.Minute.mgdl", 110)
@@ -232,7 +232,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
     fun `handleDirectBroadcast inserts reading for GLUCODATA_MINUTE with mmol glucose converted to mgdl`() = runBlocking {
         oApsxdriponeminuteFlow.value = true
         xdripSourcePlugin.setPluginEnabledBlocking(PluginType.BGSOURCE, true)
-        val timestamp = 1_000_000L
+        val timestamp = dateUtil.now() - 180_000L
         val bundle = BundleMock.mocked().apply {
             putLong("glucodata.Minute.Time", timestamp)
             putFloat("glucodata.Minute.glucose", 6.0f) // 6.0 mmol/l -> 108 mg/dl
@@ -259,7 +259,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
     fun `handleDirectBroadcast skips duplicate readings`() = runBlocking {
         oApsxdriponeminuteFlow.value = true
         xdripSourcePlugin.setPluginEnabledBlocking(PluginType.BGSOURCE, true)
-        val timestamp = 1_000_000L
+        val timestamp = dateUtil.now() - 180_000L
         val bundle = BundleMock.mocked().apply {
             putLong(Intents.EXTRA_TIMESTAMP, timestamp)
             putDouble(Intents.EXTRA_BG_ESTIMATE, 120.0)
@@ -279,7 +279,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
     fun `handleDirectBroadcast throttles when OApsxdriponeminute is false and interval under 4 minutes`() = runBlocking {
         oApsxdriponeminuteFlow.value = false
         xdripSourcePlugin.setPluginEnabledBlocking(PluginType.BGSOURCE, true)
-        val firstTs = 1_000_000L
+        val firstTs = dateUtil.now() - 180_000L
         val bundle1 = BundleMock.mocked().apply {
             putLong(Intents.EXTRA_TIMESTAMP, firstTs)
             putDouble(Intents.EXTRA_BG_ESTIMATE, 120.0)
@@ -302,7 +302,7 @@ class XdripSourcePluginTest : TestBaseWithProfile() {
     fun `handleDirectBroadcast processes 1-minute updates when OApsxdriponeminute is true`() = runBlocking {
         oApsxdriponeminuteFlow.value = true
         xdripSourcePlugin.setPluginEnabledBlocking(PluginType.BGSOURCE, true)
-        val firstTs = 1_000_000L
+        val firstTs = dateUtil.now() - 180_000L
         val bundle1 = BundleMock.mocked().apply {
             putLong(Intents.EXTRA_TIMESTAMP, firstTs)
             putDouble(Intents.EXTRA_BG_ESTIMATE, 120.0)

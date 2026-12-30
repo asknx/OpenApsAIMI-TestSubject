@@ -502,6 +502,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
     /** Intent contexte AIMI : activité déclarée (snapshot.hasActivity). */
     private var aimiContextActivityActive = false
     /** Sport thérapie OU activité AIMI : SMB off ; basale off si BG ≤ [EXERCISE_BASAL_RESUME_BG_MGDL], sauf T3c/standard si BG > seuil. */
+    private var contextSmbPaused = false
     private var exerciseInsulinLockoutActive = false
     private var snackTime = false
     private var lowCarbTime = false
@@ -1693,7 +1694,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         // 🚀 REACTOR MODE: Full Speed (Safety delegated to applySafetyPrecautions)
         // User Directive: "Garde le moteur à plein régime"
         
-        val effectiveProposed = proposedUnits
+        val effectiveProposed = if (contextSmbPaused) 0.0 else proposedUnits
 
         // No inline clamping here. 
         // We trust the UnifiedReactivityLearner to provide the correct amplification
@@ -3902,7 +3903,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         notes += autoNote  // Ajout de la note auto générée
 
         recentNotes?.forEach { note ->
-            if(note.timestamp > olderTimeStamp && note.timestamp <= moreRecentTimeStamp) {
+            if(Therapy.isModeNote(note.note) && note.timestamp > olderTimeStamp && note.timestamp <= moreRecentTimeStamp) {
                 val noteText = note.note.lowercase()
                 if (noteText.contains("sleep") || noteText.contains("sport") || noteText.contains("snack") || noteText.contains("bfast") || noteText.contains("lunch") || noteText.contains("dinner") ||
                     noteText.contains("lowcarb") || noteText.contains("highcarb") || noteText.contains("meal") || noteText.contains("fasting") ||
@@ -4385,6 +4386,8 @@ class DetermineBasalaimiSMB2 @Inject constructor(
                     contextSnapshot.activeIntents.take(3).forEach { intent ->
                         consoleLog.add("  • ${intent::class.simpleName ?: "Unknown"}")
                     }
+                    val previousInterval = intervalsmb
+                    contextSmbPaused = contextInfluence.preferBasal || contextSnapshot.hasActivity
                     if (contextInfluence.informationalOnly) {
                         consoleLog.add("  ℹ️ Informational only (no dose impact)")
                     }
@@ -4412,6 +4415,9 @@ class DetermineBasalaimiSMB2 @Inject constructor(
                         consoleLog.add("  → $reason")
                     }
                     rT.contextEnabled = true
+                    contextManager.lastImpact = app.aaps.plugins.aps.openAPSAIMI.context.ContextManager.LoopImpact(
+                        contextSnapshot, contextInfluence, contextSmbPaused, (intervalsmb - previousInterval).toInt()
+                    )
                     rT.contextIntentCount = contextSnapshot.intentCount
                     rT.contextModulation = contextInfluence.smbFactorClamp.toDouble()
                 } else {
@@ -4951,19 +4957,19 @@ class DetermineBasalaimiSMB2 @Inject constructor(
                 // P1 = first 15 min, P2 = 15-30 min of meal mode
                 val inPrebolusWindow = when {
                     therapy.bfastTime -> {
-                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("bfast") / 60000
+                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("bfast")
                         runtimeMin in 0..30
                     }
                     therapy.lunchTime -> {
-                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("lunch") / 60000
+                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("lunch")
                         runtimeMin in 0..30
                     }
                     therapy.dinnerTime -> {
-                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("dinner") / 60000
+                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("dinner")
                         runtimeMin in 0..30
                     }
                     therapy.highCarbTime -> {
-                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("highcarb") / 60000
+                        val runtimeMin = therapy.getTimeElapsedSinceLastEvent("highcarb")
                         runtimeMin in 0..30
                     }
                     else -> false
@@ -4982,12 +4988,12 @@ class DetermineBasalaimiSMB2 @Inject constructor(
 
                 // Calculate mode runtime using Therapy.getTimeElapsedSinceLastEvent
                 val modeRuntimeMin = when {
-                    therapy.bfastTime -> (therapy.getTimeElapsedSinceLastEvent("bfast") / 60000).toInt()
-                    therapy.lunchTime -> (therapy.getTimeElapsedSinceLastEvent("lunch") / 60000).toInt()
-                    therapy.dinnerTime -> (therapy.getTimeElapsedSinceLastEvent("dinner") / 60000).toInt()
-                    therapy.highCarbTime -> (therapy.getTimeElapsedSinceLastEvent("highcarb") / 60000).toInt()
-                    therapy.snackTime -> (therapy.getTimeElapsedSinceLastEvent("snack") / 60000).toInt()
-                    therapy.mealTime -> (therapy.getTimeElapsedSinceLastEvent("meal") / 60000).toInt()
+                    therapy.bfastTime -> (therapy.getTimeElapsedSinceLastEvent("bfast")).toInt()
+                    therapy.lunchTime -> (therapy.getTimeElapsedSinceLastEvent("lunch")).toInt()
+                    therapy.dinnerTime -> (therapy.getTimeElapsedSinceLastEvent("dinner")).toInt()
+                    therapy.highCarbTime -> (therapy.getTimeElapsedSinceLastEvent("highcarb")).toInt()
+                    therapy.snackTime -> (therapy.getTimeElapsedSinceLastEvent("snack")).toInt()
+                    therapy.mealTime -> (therapy.getTimeElapsedSinceLastEvent("meal")).toInt()
                     else -> null
                 }
 
@@ -5102,11 +5108,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
             // 🔧 FIX: timestamp est déjà l'END time (cf. SC.kt doc), pas besoin d'ajouter duration
             val valid5 = allStepsCounts.filter { it.timestamp >= timeMillis5 }.maxByOrNull { it.timestamp }
             // Fallback for 5 min
-            val fallbackRecord = if (valid5 == null) {
-                allStepsCounts.filter { it.timestamp >= (now - 30 * 60 * 1000) }.maxByOrNull { it.timestamp }
-            } else null
-
-            this.recentSteps5Minutes = valid5?.steps5min ?: fallbackRecord?.steps5min ?: 0
+            this.recentSteps5Minutes = valid5?.steps5min ?: 0
 
             this.recentSteps10Minutes = allStepsCounts.filter { it.timestamp >= timeMillis10 }
                 .maxByOrNull { it.timestamp }?.steps10min ?: 0
@@ -5573,6 +5575,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         consoleError = mutableListOf()
         consoleLog = mutableListOf()
         exerciseInsulinLockoutActive = false
+        contextSmbPaused = false
         aimiContextActivityActive = false
         
         if (extraDebug.isNotEmpty()) {
@@ -5977,7 +5980,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
 
         refreshAimiContextActivityFlag()
         exerciseInsulinLockoutActive = sportTime || aimiContextActivityActive
-        if (exerciseInsulinLockoutActive) {
+        if (exerciseInsulinLockoutActive || contextSmbPaused) {
             this.maxSMB = 0.0
             this.maxSMBHB = 0.0
             consoleLog.add(
@@ -6350,7 +6353,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         // 🍽️ Meal context: COB > 0 or any active meal mode → enables shorter cooldown for G6
         val mealRising = cob > 0.5 || mealTime || lunchTime || dinnerTime || bfastTime || snackTime
         val contextFactor = if (rT.contextEnabled && rT.contextIntentCount > 0) rT.contextModulation.toFloat() else 1.0f
-        val contextPrefersBasal = (maxSMB == 0.0 && rT.contextEnabled && rT.contextIntentCount > 0)
+        val contextPrefersBasal = contextSmbPaused
 
         if (v3AppliedAction) {
             consoleLog.add("AUTODRIVE_V3_LOCKOUT: Skipping V2 fallback this tick (action already applied).")
@@ -6457,7 +6460,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
 
             // [FIX] Force-Enable SMB for Drift Terminator if blocked by Basal First
             // Prudent Learner (<0.75) may have triggered Basal-First (MaxSMB=0), but Drift Terminator needs to act.
-            if (this.maxSMB < 0.1 && !exerciseInsulinLockoutActive) {
+            if (this.maxSMB < 0.1 && !exerciseInsulinLockoutActive && !contextSmbPaused) {
                 this.maxSMB = preferences.get(DoubleKey.OApsAIMIMaxSMB)
                 // Fallback safe if preference is also zero/missing
                 if (this.maxSMB < 0.1) this.maxSMB = 0.5
@@ -6714,7 +6717,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         // 🏥 Apply Physiological Multipliers (AFTER all other ISF/basal calculations)
         this.variableSensitivity = (this.variableSensitivity * physioMultipliers.isfFactor).toFloat()
         profile.max_daily_basal = profile.max_daily_basal * physioMultipliers.basalFactor
-        if (exerciseInsulinLockoutActive) {
+        if (exerciseInsulinLockoutActive || contextSmbPaused) {
             this.maxSMB = 0.0
             this.maxSMBHB = 0.0
         } else {
@@ -6812,7 +6815,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         
         // 🚀 MEAL ADVISOR ONE-SHOT TRIGGER (MTR Request)
         val isMealAdvisorOneShot = preferences.get(BooleanKey.OApsAIMIMealAdvisorTrigger)
-        if (isMealAdvisorOneShot && !exerciseInsulinLockoutActive) {
+        if (isMealAdvisorOneShot && !exerciseInsulinLockoutActive && !contextSmbPaused) {
              preferences.put(BooleanKey.OApsAIMIMealAdvisorTrigger, false)
              
              // 🔓 SAFETY BYPASS: Temporarily lift MaxSMB limits to allow full Advisor Bolus
@@ -8841,7 +8844,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
              predictedSmb = finalModelSmb
         }
 
-        if (isExplicitAdvisorRun && !exerciseInsulinLockoutActive) {
+        if (isExplicitAdvisorRun && !exerciseInsulinLockoutActive && !contextSmbPaused) {
              this.maxSMB = Math.max(this.maxSMB, 30.0) 
              this.maxSMBHB = Math.max(this.maxSMBHB, 30.0)
              consoleLog.add("🚀 MEAL ADVISOR ONE-SHOT: Forcing Aggression. MaxSMB raised to 30U.")

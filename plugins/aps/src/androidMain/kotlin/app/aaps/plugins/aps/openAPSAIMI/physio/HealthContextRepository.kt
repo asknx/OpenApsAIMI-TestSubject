@@ -2,7 +2,7 @@
 
 import android.content.Context
 import app.aaps.core.interfaces.logging.AAPSLogger
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.BooleanKey
 import app.aaps.plugins.aps.openAPSAIMI.steps.UnifiedActivityProviderMTR
 import dev.zacsweers.metro.AppScope
@@ -25,7 +25,7 @@ class HealthContextRepository @Inject constructor(
     private val featureExtractor: AIMIPhysioFeatureExtractorMTR,
     private val aggregator: PhysioAggregator,
     private val unifiedProvider: UnifiedActivityProviderMTR,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
     companion object {
@@ -36,8 +36,8 @@ class HealthContextRepository @Inject constructor(
 
     fun fetchSnapshot(): HealthContextSnapshot {
         val now = System.currentTimeMillis()
-        val sleepEnabled = sp.getBoolean(BooleanKey.AimiPhysioSleepDataEnable.key, true)
-        val hrvEnabled = sp.getBoolean(BooleanKey.AimiPhysioHRVDataEnable.key, true)
+        val sleepEnabled = preferences.get(BooleanKey.AimiPhysioSleepDataEnable)
+        val hrvEnabled = preferences.get(BooleanKey.AimiPhysioHRVDataEnable)
 
         // 1. Fetch HC data honoring user toggles
         val sleepData = if (sleepEnabled) hcRepo.fetchSleepData() else null
@@ -115,11 +115,11 @@ class HealthContextRepository @Inject constructor(
     fun getHcRepo(): AIMIPhysioDataRepositoryMTR = hcRepo
 
     fun forceHeavyRefresh() {
-        if (sp.getBoolean(BooleanKey.AimiPhysioSleepDataEnable.key, true)) {
+        if (preferences.get(BooleanKey.AimiPhysioSleepDataEnable)) {
             hcRepo.fetchSleepData()
         }
         hcRepo.fetchMorningRHR(7)
-        if (sp.getBoolean(BooleanKey.AimiPhysioHRVDataEnable.key, true)) {
+        if (preferences.get(BooleanKey.AimiPhysioHRVDataEnable)) {
             hcRepo.fetchHRVData(7)
         }
         fetchSnapshot()

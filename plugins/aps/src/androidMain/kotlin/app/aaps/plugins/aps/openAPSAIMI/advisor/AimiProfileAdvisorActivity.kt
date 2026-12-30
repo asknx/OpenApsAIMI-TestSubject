@@ -47,6 +47,9 @@ import java.util.Locale
 class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
 
     @Inject lateinit var preferences: Preferences
+    @Inject lateinit var profileRepository: app.aaps.core.interfaces.profile.ProfileRepository
+    private var reportVersion = 0L
+    private var applying = false
     @Inject lateinit var profileFunction: ProfileFunction
     @Inject lateinit var persistenceLayer: PersistenceLayer
     @Inject lateinit var rh: ResourceHelper
@@ -91,7 +94,7 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
             dateUtil = dateUtil,
             rxBus = null
         )
-        historyRepo = AdvisorHistoryRepository(this)
+        historyRepo = AdvisorHistoryRepository(preferences)
 
         setContent {
             AapsTheme {
@@ -179,6 +182,11 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
     }
 
     private fun loadReport(days: Int = 7) {
+        val version = ++reportVersion
+        reportState.value = null
+        contextState.value = null
+        clinicalProposalState.value = null
+        showClinicalDialogState.value = false
         isLoadingState.value = true
         errorMessageState.value = null
 
@@ -190,6 +198,7 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
                 val coachAnalysis = advisorService.generatePlainTextAnalysis(context, report)
 
                 withContext(Dispatchers.Main) {
+                    if (version != reportVersion) return@withContext
                     reportState.value = report
                     contextState.value = context
                     coachAnalysisState.value = coachAnalysis
@@ -197,6 +206,7 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
+                    if (version != reportVersion) return@withContext
                     errorMessageState.value = rh.gs(R.string.aimi_adv_error_prefix, e.localizedMessage)
                     isLoadingState.value = false
                 }
@@ -206,11 +216,14 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
     }
 
     private fun fetchAndShowClinicalProposal() {
-        if (reportState.value == null || contextState.value == null) return
+        if (reportState.value == null || contextState.value == null || applying) return
+        val version = reportVersion
+        val days = selectedPeriodDaysState.value
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val proposal = advisorService.generateFullProposal(selectedPeriodDaysState.value)
+                val proposal = advisorService.generateFullProposal(days)
                 withContext(Dispatchers.Main) {
+                    if (version != reportVersion || days != selectedPeriodDaysState.value) return@withContext
                     clinicalProposalState.value = proposal
                     showClinicalDialogState.value = true
                 }
@@ -229,31 +242,38 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
         checkedSettings: Map<String, Boolean>
     ) {
         val proposal = clinicalProposalState.value ?: return
+        if (applying || proposal.periodDays != selectedPeriodDaysState.value) return
+        applying = true
+        showClinicalDialogState.value = false
+        val selection = checkedSettings.toMap()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val createdProfileName = advisorService.createAndActivateAimiProfile(
+                    repository = profileRepository,
                     proposal = proposal,
                     applyBasal = applyBasal,
                     applyIc = applyIc,
                     applyIsf = applyIsf,
-                    checkedSettings = checkedSettings
+                    checkedSettings = selection
                 )
                 historyRepo.logAction(
                     AdvisorHistoryRepository.ActionType.PROFILE_CHANGE,
                     createdProfileName,
                     "Applied via AIMI Clinical Proposal",
                     "User Accepted",
-                    "Activated"
+                    "Switch requested"
                 )
                 withContext(Dispatchers.Main) {
                     showClinicalDialogState.value = false
-                    Toast.makeText(this@AimiProfileAdvisorActivity, "Создан и активирован профиль $createdProfileName", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@AimiProfileAdvisorActivity, "Создан профиль, запрошено переключение на $createdProfileName", Toast.LENGTH_LONG).show()
                     loadReport(selectedPeriodDaysState.value)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@AimiProfileAdvisorActivity, "Ошибка создания профиля: ${e.message}", Toast.LENGTH_LONG).show()
                 }
+            } finally {
+                withContext(Dispatchers.Main) { applying = false }
             }
         }
     }
@@ -261,18 +281,7 @@ class AimiProfileAdvisorActivity : MetroAppCompatActivity() {
     private fun applySettingsOnly(checkedSettings: Map<String, Boolean>) {
         val proposal = clinicalProposalState.value ?: return
         try {
-            proposal.aimiSettings.forEach { setting ->
-                if (checkedSettings[setting.prefKey] == true) {
-                    when (setting.prefKey) {
-                        app.aaps.core.keys.DoubleKey.OApsAIMILunchFactor.key -> preferences.put(app.aaps.core.keys.DoubleKey.OApsAIMILunchFactor, setting.proposedValue.toDoubleOrNull() ?: 1.0)
-                        app.aaps.core.keys.DoubleKey.OApsAIMIMaxSMB.key -> {
-                            val num = setting.proposedValue.replace("U", "").trim().toDoubleOrNull()
-                            if (num != null) preferences.put(app.aaps.core.keys.DoubleKey.OApsAIMIMaxSMB, num)
-                        }
-                        app.aaps.core.keys.BooleanKey.OApsAIMIPkpdEnabled.key -> preferences.put(app.aaps.core.keys.BooleanKey.OApsAIMIPkpdEnabled, setting.proposedValue.equals("Enabled", ignoreCase = true))
-                    }
-                }
-            }
+            advisorService.applySelectedSettings(proposal, checkedSettings)
             showClinicalDialogState.value = false
             Toast.makeText(this, "Применены настройки AIMI", Toast.LENGTH_SHORT).show()
             loadReport(selectedPeriodDaysState.value)

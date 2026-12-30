@@ -450,7 +450,6 @@ enum class IntKey(
     ),
 
     // AIMI and custom keys
-    GarminLocalHttpPort("communication_http_port", 28891, 1001, 65535, title = TextRef.Literal("Локальный HTTP порт Garmin"), defaultedBySM = true),
     OApsAIMIHighBGinterval("key_oaps_aimi_highBG_interval", 3, 1, 20, title = TextRef.Literal("Интервал при высокой ГК (мин)"), defaultedBySM = true),
     OApsAIMImealinterval("key_oaps_aimi_meal_interval", 3, 1, 20, title = TextRef.Literal("Интервал режима еды (мин)"), defaultedBySM = true),
     OApsAIMILunchinterval("key_oaps_aimi_lunch_interval", 3, 1, 20, title = TextRef.Literal("Интервал режима обеда (мин)"), defaultedBySM = true),

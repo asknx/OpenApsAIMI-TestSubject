@@ -1,7 +1,9 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.llm.gemini
 
+import app.aaps.core.keys.interfaces.PreferencesOwner
+import app.aaps.core.keys.LongNonKey
+import app.aaps.core.keys.StringNonKey
 import android.content.Context
-import android.content.SharedPreferences
 import android.util.Log
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -28,9 +30,6 @@ class GeminiModelResolver @Inject constructor(
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
         
         // PREFS
-        private const val PREFS_NAME = "aimi_gemini_cache"
-        private const val KEY_CACHE_TIMESTAMP = "cache_ts"
-        private const val KEY_AVAILABLE_MODELS = "available_models_json"
         
         // TTL: 24h
         private val CACHE_TTL_MS = TimeUnit.HOURS.toMillis(24)
@@ -92,11 +91,11 @@ class GeminiModelResolver @Inject constructor(
         }
 
         // 2. Check Disk Cache Validity
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val diskTs = prefs.getLong(KEY_CACHE_TIMESTAMP, 0)
+        val preferences = (context.applicationContext as PreferencesOwner).preferences
+        val diskTs = preferences.get(LongNonKey.AimiGeminiCachedAt)
         
         if (System.currentTimeMillis() - diskTs < CACHE_TTL_MS) {
-            val jsonStr = prefs.getString(KEY_AVAILABLE_MODELS, null)
+            val jsonStr = preferences.getIfExists(StringNonKey.AimiGeminiModels)
             if (jsonStr != null) {
                 val set = parseModelsSet(jsonStr)
                 if (set.isNotEmpty()) {
@@ -112,10 +111,8 @@ class GeminiModelResolver @Inject constructor(
             if (freshModels.isEmpty()) throw Exception("Empty model list returned")
             
             // Save to Disk
-            prefs.edit()
-                .putLong(KEY_CACHE_TIMESTAMP, System.currentTimeMillis())
-                .putString(KEY_AVAILABLE_MODELS, freshModels.joinToString(","))
-                .apply()
+            preferences.put(StringNonKey.AimiGeminiModels, freshModels.joinToString(","))
+            preferences.put(LongNonKey.AimiGeminiCachedAt, System.currentTimeMillis())
             
             updateMemoryCache(freshModels)
             freshModels

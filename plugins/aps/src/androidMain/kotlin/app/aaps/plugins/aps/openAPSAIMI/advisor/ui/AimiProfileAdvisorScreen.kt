@@ -297,7 +297,7 @@ private fun AdvisorContent(
         }
 
         // --- Hourly AGP Canvas Chart ---
-        if (m.hourlyAgp.isNotEmpty()) {
+        if (m.hourlyAgp.size == 24) {
             AgpChartCard(m.hourlyAgp, isMmol, unitsStr)
         }
 

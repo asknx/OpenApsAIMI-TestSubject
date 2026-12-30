@@ -37,7 +37,13 @@ class ManifestComponentsTest {
             val nodes = document.getElementsByTagName(tag)
             for (i in 0 until nodes.length) {
                 val element = nodes.item(i) as? Element ?: continue
-                val name = element.getAttribute("android:name").takeIf { it.isNotBlank() } ?: continue
+                // An alias names a manifest entry, not a JVM class. Its target must be a real activity.
+                val attribute = if (tag == "activity-alias") "android:targetActivity" else "android:name"
+                val name = element.getAttribute(attribute)
+                if (name.isBlank()) {
+                    missing.add("<$tag> missing $attribute")
+                    continue
+                }
                 // A leading dot is relative to the manifest package; the merger resolves it. Nothing in
                 // this manifest uses that form, and resolving it here would just duplicate the merger.
                 if (name.startsWith(".")) continue

@@ -89,16 +89,9 @@ class NsSdkResponseContractTest {
         assertThat(response.lastServerModified).isNull()
     }
 
-    /**
-     * The parse is positional, not a pattern match, so a header that is not `W/"..."` breaks it.
-     * Recorded as it is: the exception escapes, and because it is not one of the three excluded
-     * types it is retried first - four requests, then it surfaces.
-     *
-     * Real Nightscout always sends the weak form, so this is a latent edge rather than a live bug.
-     * It is pinned so the port neither hides it nor makes it worse.
-     */
+    /** The fork accepts a successful response even when its optional cursor cannot be parsed. */
     @Test
-    fun `a malformed ETag throws after the retries - current behaviour, pinned`() = runTest {
+    fun `a malformed ETag leaves the cursor unset without retrying`() = runTest {
         repeat(8) {
             server.enqueue(
                 MockResponse.Builder().code(200)
@@ -107,8 +100,11 @@ class NsSdkResponseContractTest {
             )
         }
 
-        assertThrows<Exception> { client.getSgvsModifiedSince(1700000000000, 100) }
-        assertThat(server.requestCount).isEqualTo(4)
+        val response = client.getSgvsModifiedSince(1700000000000, 100)
+        assertThat(response.code).isEqualTo(200)
+        assertThat(response.lastServerModified).isNull()
+        assertThat(response.values).isEmpty()
+        assertThat(server.requestCount).isEqualTo(1)
     }
 
     // ================================================================ envelope

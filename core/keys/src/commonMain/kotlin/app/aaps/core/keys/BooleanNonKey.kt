@@ -9,6 +9,11 @@ enum class BooleanNonKey(
     override val exportable: Boolean = true
 ) : BooleanNonPreferenceKey {
 
+    AimiGeminiEnabled("gemini_oauth_enabled", false, exportable = false),
+    AimiHealthSteps("aimi_health_connect_steps_enable", true, exportable = false),
+    AimiPhoneSteps("aimi_phone_steps_sync_enable", true, exportable = false),
+    NsClientPinEnabled("nsclient_remote_pin_enabled", false, exportable = false),
+
     GeneralSetupWizardProcessed("startupwizard_processed", false),
     SetupWizardIUnderstand("I_understand", false),
     ObjectivesLoopUsed("ObjectivesLoopUsed", false),

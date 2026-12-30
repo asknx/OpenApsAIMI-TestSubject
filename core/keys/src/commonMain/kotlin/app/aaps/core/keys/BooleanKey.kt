@@ -327,8 +327,8 @@ enum class BooleanKey(
     AimiHealthConnectWriteBgEnable(
         "aimi_health_connect_write_bg_enable",
         false,
-        title = TextRef.Literal("Экспорт глюкозы в Health Connect"),
-        summary = TextRef.Literal("Записывать показания ГК в Health Connect. По умолчанию выключено, чтобы не конфликтовать с Glucy/JugglucoNG.")
+        title = KeysStrings.aimi_key_export_bg,
+        summary = KeysStrings.aimi_key_export_help
     ),
 
     // Endometriosis & Cycle Management (MTR)

@@ -216,6 +216,7 @@ class GraphScopeStabilityTest {
             "smsCommunicatorPlugin",
             "smsCommunicatorRepository",
             "snackbarNotificationFallback",
+            "sp", // SharedImplBindings.sp is scoped to AppScope.
             "storage",
             "storeDataForDb",
             "tddCalculator",

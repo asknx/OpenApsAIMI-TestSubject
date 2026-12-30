@@ -163,6 +163,7 @@ class GlucodataMinutePluginTest : TestBaseWithProfile() {
     fun `boundary validation enforces positive timestamp and max 60s future skew`() = runTest {
         assertThat(GlucodataMinutePlugin.validate(payload(mgdl = 100, time = null), baseNow)).isNotNull()
         assertThat(GlucodataMinutePlugin.validate(payload(mgdl = 100, time = 0L), baseNow)).isNotNull()
+        assertThat(GlucodataMinutePlugin.validate(payload(mgdl = 100, time = baseNow - 600_001L), baseNow)).isNotNull()
         assertThat(GlucodataMinutePlugin.validate(payload(mgdl = 100, time = -1_000L), baseNow)).isNotNull()
         assertThat(GlucodataMinutePlugin.validate(payload(mgdl = 100, time = baseNow + 60_000L), baseNow)).isNull()
         assertThat(GlucodataMinutePlugin.validate(payload(mgdl = 100, time = baseNow + 60_001L), baseNow)).isNotNull()

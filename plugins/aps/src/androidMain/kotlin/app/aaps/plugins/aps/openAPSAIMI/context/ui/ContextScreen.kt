@@ -262,7 +262,7 @@ fun ContextScreen(
                                 }
                             )
                             Text(
-                                text = "${stringResource(R.string.aimi_ctx_impact_header)} (${impactSummary.modeName})",
+                                text = stringResource(R.string.aimi_ctx_impact_header) + impactSummary.modeName.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty(),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = if (impactSummary.informationalOnly) {

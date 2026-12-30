@@ -12,6 +12,17 @@ enum class StringNonKey(
     override val sync: SyncSpec? = null
 ) : StringNonPreferenceKey {
 
+    AimiGeminiRefresh("gemini_oauth_refresh_token", "", exportable = false),
+    AimiGeminiAccess("gemini_oauth_access_token", "", exportable = false),
+    AimiGeminiVerifier("gemini_oauth_code_verifier", "", exportable = false),
+    AimiGeminiState("gemini_oauth_state", "", exportable = false),
+    AimiActivitySource("aimi_activity_source_mode", "auto", exportable = false),
+    AimiAdvisorHistory("aimi_advisor_history_log", "", exportable = false),
+    AimiGeminiModels("aimi_gemini_cached_models", "", exportable = false),
+    AimiRequestedPermissions("aimi_requested_permissions", "", exportable = false),
+    AimiSosState("aimi_sos_state", "", exportable = false),
+    NsClientRemotePin("nsclient_remote_pin", "", exportable = false),
+
     QuickWizard(key = "QuickWizard", defaultValue = "[]", sync = SyncSpec(SyncChannel.Cold, SyncDirection.Bidirectional)),
     WearCwfWatchfaceName(key = "wear_cwf_watchface_name", defaultValue = ""),
     WearCwfAuthorVersion(key = "wear_cwf_author_version", defaultValue = ""),

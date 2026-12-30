@@ -468,4 +468,7 @@
     <string name="key_oaps_aimi_BFAdjFact">key_oaps_aimi_BFAdjFact</string>
     <string name="key_oaps_aimi_BF_interval">key_oaps_aimi_BF_interval</string>
 
+    <string name="aimi_key_export_bg">Export glucose to Health Connect</string>
+    <string name="aimi_key_export_help">Off by default. Avoid enabling a second exporter.</string>
+    <string name="aimi_key_activity_bg">Context activity target (mg/dL)</string>
 </resources>

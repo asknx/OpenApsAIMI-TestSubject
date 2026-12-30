@@ -66,6 +66,7 @@ class NotificationCollectorServiceTest {
 
     private fun sbn(pkg: String): StatusBarNotification {
         val notification = Notification().apply {
+            `when` = System.currentTimeMillis()
             extras = Bundle().apply {
                 putCharSequence(Notification.EXTRA_TITLE, "Glucose 100 mg/dL")
                 putCharSequence(Notification.EXTRA_TEXT, "Flat")
@@ -116,6 +117,21 @@ class NotificationCollectorServiceTest {
         runBlocking {
             verify(persistenceLayer, timeout(2000)).insertCgmSourceData(anyOrNull(), anyOrNull(), anyOrNull(), anyOrNull())
         }
+    }
+
+    @Test
+    fun `missing stale and future timestamps cannot become new readings`() {
+        whenever(packageConfig.isSupportedPackage(any())).thenReturn(true)
+        whenever(plugin.isEnabled()).thenReturn(true)
+        whenever(parser.extractGlucose(any(), any(), any())).thenReturn(NotificationParser.GlucoseResult(100, SourceSensor.DEXCOM_UNKNOWN))
+        val now = System.currentTimeMillis()
+        for (timestamp in listOf(0L, now - 600_000L, now + 600_000L)) {
+            val item = sbn("com.foo")
+            item.notification.`when` = timestamp
+            service.onNotificationPosted(item)
+        }
+        verify(deduplicator, never()).process(any(), any())
+        verifyNoInsert()
     }
 
     @Test

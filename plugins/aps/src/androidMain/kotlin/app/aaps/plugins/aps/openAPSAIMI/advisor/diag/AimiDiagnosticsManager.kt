@@ -1,8 +1,9 @@
 package app.aaps.plugins.aps.openAPSAIMI.advisor.diag
 
+import app.aaps.core.keys.interfaces.BooleanPreferenceKey
+import app.aaps.core.keys.interfaces.IntPreferenceKey
+import app.aaps.core.keys.interfaces.DoublePreferenceKey
 import android.content.Context
-import android.content.SharedPreferences
-import androidx.preference.PreferenceManager
 import app.aaps.core.data.configuration.Constants
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -100,30 +101,17 @@ class AimiDiagnosticsManager(
 
         // 4. AIMI Core Preferences
         sb.append("[AIMI PREFERENCES]\n")
-        val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        val allPrefs = prefs.all
-        
-        // Liste des clés intéressantes (AIMI, APS, Constraints)
+        // Only numeric and boolean settings. Free text can contain credentials or health notes.
         val interestKeys = listOf("aimi", "aps", "smb", "max", "basal", "target", "profile", "opt_")
-        
-        allPrefs.keys.sorted().forEach { key ->
-            val value = allPrefs[key]
-            var isInteresting = false
-            for (pattern in interestKeys) {
-                if (key.contains(pattern, ignoreCase = true)) {
-                    isInteresting = true
-                    break
-                }
+        preferences.getAllPreferenceKeys().sortedBy { it.key }.forEach { setting ->
+            if (interestKeys.none { setting.key.contains(it, ignoreCase = true) }) return@forEach
+            val value = when (setting) {
+                is BooleanPreferenceKey -> preferences.getIfExists(setting)
+                is DoublePreferenceKey  -> preferences.getIfExists(setting)
+                is IntPreferenceKey     -> preferences.getIfExists(setting)
+                else                    -> null
             }
-            
-            // Exclusions de sécurité (PWD, WiFi, Tokens)
-            if (key.contains("password", true) || key.contains("token", true) || key.contains("secret", true)) {
-                 isInteresting = false
-            }
-
-            if (isInteresting) {
-                sb.append("$key: $value\n")
-            }
+            if (value != null) sb.append("${setting.key}: $value\n")
         }
         sb.append("\n")
 

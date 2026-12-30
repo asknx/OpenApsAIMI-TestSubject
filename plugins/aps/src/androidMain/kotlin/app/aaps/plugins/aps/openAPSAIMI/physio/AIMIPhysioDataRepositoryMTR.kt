@@ -1,5 +1,6 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.physio
 
+import app.aaps.core.keys.StringNonKey
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.HeartRateRecord
@@ -12,7 +13,7 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.BooleanKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -48,7 +49,7 @@ import kotlin.math.sqrt
 @SingleIn(AppScope::class)
 class AIMIPhysioDataRepositoryMTR @Inject constructor(
     private val context: Context,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
     
@@ -586,7 +587,7 @@ class AIMIPhysioDataRepositoryMTR @Inject constructor(
      */
     fun fetchStepsData(daysBack: Int = 7, ignoreUnifiedSourceMode: Boolean = false): Int {
         if (!ignoreUnifiedSourceMode) {
-            val mode = app.aaps.plugins.aps.openAPSAIMI.steps.UnifiedActivityProviderMTR.getMode(context)
+            val mode = preferences.get(StringNonKey.AimiActivitySource)
             if (mode == app.aaps.plugins.aps.openAPSAIMI.steps.UnifiedActivityProviderMTR.MODE_PREFER_WEAR ||
                 mode == app.aaps.plugins.aps.openAPSAIMI.steps.UnifiedActivityProviderMTR.MODE_DISABLED) {
                 return 0
@@ -678,8 +679,8 @@ class AIMIPhysioDataRepositoryMTR @Inject constructor(
         
         return try {
             // 📊 DIAGNOSTIC: Log each fetch result individually
-            val sleepEnabled = sp.getBoolean(BooleanKey.AimiPhysioSleepDataEnable.key, true)
-            val hrvEnabled = sp.getBoolean(BooleanKey.AimiPhysioHRVDataEnable.key, true)
+            val sleepEnabled = preferences.get(BooleanKey.AimiPhysioSleepDataEnable)
+            val hrvEnabled = preferences.get(BooleanKey.AimiPhysioHRVDataEnable)
 
             val sleep = if (sleepEnabled) fetchSleepData() else null
             aapsLogger.info(LTag.APS, "[$TAG] 📊 FETCH RESULT - Sleep: ${when { !sleepEnabled -> "DISABLED"; sleep != null -> "${sleep.durationHours.format(1)}h"; else -> "NULL (no data)" }}")

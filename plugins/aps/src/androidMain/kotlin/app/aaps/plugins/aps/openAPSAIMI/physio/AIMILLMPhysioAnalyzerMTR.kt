@@ -2,7 +2,7 @@
 
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.AuditorAIService
 import app.aaps.plugins.aps.openAPSAIMI.llm.AimiLlmConfigResolver
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +26,7 @@ import dev.zacsweers.metro.AppScope
  */
 @SingleIn(AppScope::class)
 class AIMILLMPhysioAnalyzerMTR @Inject constructor(
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger,
     private val context: android.content.Context,
     private val geminiOAuthManager: app.aaps.plugins.aps.openAPSAIMI.llm.gemini.GeminiOAuthManager
@@ -46,7 +46,7 @@ class AIMILLMPhysioAnalyzerMTR @Inject constructor(
         baseline: PhysioBaselineMTR,
         physioContext: PhysioContextMTR
     ): String {
-        val config = AimiLlmConfigResolver.resolve(sp)
+        val config = AimiLlmConfigResolver.resolve(preferences)
         if (!config.isConfigured()) {
             aapsLogger.warn(LTag.APS, "[$TAG] LLM provider ${config.provider.id} is not configured")
             return ""

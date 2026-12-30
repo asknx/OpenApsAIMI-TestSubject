@@ -1,9 +1,10 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.physio
 
+import app.aaps.core.keys.StringNonKey
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.openAPSAIMI.steps.AIMIHealthConnectSyncServiceMTR
 import app.aaps.plugins.aps.openAPSAIMI.steps.UnifiedActivityProviderMTR
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +23,7 @@ class AIMIPhysioPipelineWatchdogMTR @Inject constructor(
     private val permissionsHandler: AIMIHealthConnectPermissionsHandlerMTR,
     private val healthConnectSync: AIMIHealthConnectSyncServiceMTR,
     private val healthRepo: HealthContextRepository,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
 
@@ -75,7 +76,7 @@ class AIMIPhysioPipelineWatchdogMTR @Inject constructor(
         }
 
         val snap = healthRepo.getLastSnapshot()
-        val mode = sp.getString(UnifiedActivityProviderMTR.PREF_KEY_SOURCE_MODE, UnifiedActivityProviderMTR.DEFAULT_MODE)
+        val mode = preferences.get(StringNonKey.AimiActivitySource)
             ?: UnifiedActivityProviderMTR.DEFAULT_MODE
         val activityDisabled = mode == UnifiedActivityProviderMTR.MODE_DISABLED
 

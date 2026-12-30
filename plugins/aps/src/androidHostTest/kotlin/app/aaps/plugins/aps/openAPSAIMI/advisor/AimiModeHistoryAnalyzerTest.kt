@@ -50,7 +50,7 @@ class AimiModeHistoryAnalyzerTest {
         val result = AimiModeHistoryAnalyzer.analyze(
             mode = ModeCategory.BFAST,
             carbs = carbs,
-            boluses = emptyList(),
+            boluses = carbs.map { BS(timestamp = it.timestamp, amount = 2.0, type = BS.Type.NORMAL, iCfg = defaultICfg) },
             bgReadings = emptyList(),
             profileIc = 10.0,
             profileIsfMgDl = 50.0,
@@ -154,7 +154,7 @@ class AimiModeHistoryAnalyzerTest {
         val result = AimiModeHistoryAnalyzer.analyze(
             mode = ModeCategory.HIGHCARB,
             carbs = carbs,
-            boluses = emptyList(),
+            boluses = carbs.map { BS(timestamp = it.timestamp, amount = 2.0, type = BS.Type.NORMAL, iCfg = defaultICfg) },
             bgReadings = emptyList(),
             profileIc = 10.0,
             profileIsfMgDl = 50.0,
@@ -167,5 +167,37 @@ class AimiModeHistoryAnalyzerTest {
         assertThat(result.mealCount).isEqualTo(3)
         assertThat(result.medianCarbsGrams).isWithin(1e-6).of(80.0)
         assertThat(result.suggestedDurationMin).isEqualTo(90)
+    }
+    @Test
+    fun rejectsMissingConstraintsAndInvalidProfiles() {
+        for (v in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThat(AimiModeHistoryAnalyzer.validProfile(v, 50.0, 1.0)).isFalse()
+            assertThat(AimiModeHistoryAnalyzer.validProfile(10.0, v, 1.0)).isFalse()
+            assertThat(AimiModeHistoryAnalyzer.validProfile(10.0, 50.0, v)).isFalse()
+        }
+    }
+    @Test
+    fun splitMealsAndMissingBolusesCannotCreateEvidence() {
+        val now = fixedNow()
+        val entries = (1..3).map {
+            CA(timestamp = atUtc(it, 8, 0, now), duration = 0, amount = 40.0)
+        }
+        fun runAnalysis(meals: List<CA>, boluses: List<BS>, limit: Double) =
+            AimiModeHistoryAnalyzer.analyze(AimiModeHistoryAnalyzer.ModeCategory.BFAST,
+                meals, boluses, emptyList(), 10.0, 50.0, limit, nowMs = now,
+                timeZone = java.util.TimeZone.getTimeZone("UTC"))
+        val doses = entries.map { BS(timestamp = it.timestamp, amount = 2.0, type = BS.Type.NORMAL, iCfg = defaultICfg) }
+        val split = (0..2).map { entries.first().copy(timestamp = entries.first().timestamp + it * 60_000L) }
+        assertThat(runAnalysis(split, doses, 1.0)).isInstanceOf(AnalysisResult.InsufficientData::class.java)
+        assertThat(runAnalysis(entries, emptyList(), 1.0)).isInstanceOf(AnalysisResult.InsufficientData::class.java)
+        val suggestion = runAnalysis(entries, doses, 0.04) as AnalysisResult.Suggestion
+        assertThat(suggestion.suggestedPrebolus1Units + suggestion.suggestedPrebolus2Units).isAtMost(0.04)
+        assertThat(suggestion.typicalStartHour).isEqualTo(8)
+        assertThat(suggestion.typicalEndHour).isEqualTo(9)
+        val regular = runAnalysis(entries, doses, 2.0) as AnalysisResult.Suggestion
+        assertThat(AimiModeHistoryAnalyzer.canApply(regular, 10.0, 50.0, 2.0)).isTrue()
+        assertThat(AimiModeHistoryAnalyzer.canApply(regular, 10.0, 50.0, 0.04)).isFalse()
+        assertThat(AimiModeHistoryAnalyzer.canApply(regular, 11.0, 50.0, 2.0)).isFalse()
+        assertThat(AimiModeHistoryAnalyzer.canApply(regular, 10.0, Double.NaN, 2.0)).isFalse()
     }
 }

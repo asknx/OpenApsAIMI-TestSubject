@@ -8,7 +8,7 @@ import app.aaps.core.interfaces.iob.IobCobCalculator
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.profile.ProfileFunction
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextIntent
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextLLMClient
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextManager
@@ -27,7 +27,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 class ContextViewModel(
     private val contextManager: ContextManager,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger,
     private val iobCobCalculator: IobCobCalculator,
     private val profileFunction: ProfileFunction
@@ -60,7 +60,7 @@ class ContextViewModel(
             _parseStatus.value = ParseStatus.Parsing
             
             try {
-                aapsLogger.info(LTag.APS, "[ContextViewModel] Parsing: '$userText'")
+                aapsLogger.info(LTag.APS, "[ContextViewModel] Parsing")
                 
                 // Add intent via manager (handles LLM/offline automatically)
                 val ids = contextManager.addIntent(userText)
@@ -70,7 +70,7 @@ class ContextViewModel(
                     aapsLogger.info(LTag.APS, "[ContextViewModel] Added ${ids.size} intent(s)")
                 } else {
                     _parseStatus.value = ParseStatus.Error("No intents parsed. Try being more specific.")
-                    aapsLogger.warn(LTag.APS, "[ContextViewModel] No intents parsed from: '$userText'")
+                    aapsLogger.warn(LTag.APS, "[ContextViewModel] No intents parsed from")
                 }
                 
                 refreshActiveIntents()
@@ -93,7 +93,7 @@ class ContextViewModel(
         viewModelScope.launch {
             try {
                 val id = contextManager.addPreset(preset, customDuration, customIntensity)
-                aapsLogger.info(LTag.APS, "[ContextViewModel] Added preset: ${preset.displayName}")
+                aapsLogger.info(LTag.APS, "[ContextViewModel] Added preset")
                 
                 _parseStatus.value = ParseStatus.Success(1)
                 refreshActiveIntents()
@@ -143,15 +143,15 @@ class ContextViewModel(
      * Refresh settings from preferences.
      */
     fun refreshSettings() {
-        _contextEnabled.value = sp.getBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextEnabled.key, false)
-        _llmEnabled.value = sp.getBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled.key, false)
+        _contextEnabled.value = preferences.get(app.aaps.core.keys.BooleanKey.OApsAIMIContextEnabled)
+        _llmEnabled.value = preferences.get(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled)
     }
     
     /**
      * Toggle context module on/off.
      */
     fun toggleContextEnabled(enabled: Boolean) {
-        sp.putBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextEnabled.key, enabled)
+        preferences.put(app.aaps.core.keys.BooleanKey.OApsAIMIContextEnabled, enabled)
         _contextEnabled.value = enabled
         aapsLogger.info(LTag.APS, "[ContextViewModel] Context module ${if (enabled) "enabled" else "disabled"}")
     }
@@ -160,7 +160,7 @@ class ContextViewModel(
      * Toggle LLM parsing on/off.
      */
     fun toggleLLMEnabled(enabled: Boolean) {
-        sp.putBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled.key, enabled)
+        preferences.put(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled, enabled)
         _llmEnabled.value = enabled
         aapsLogger.info(LTag.APS, "[ContextViewModel] LLM parsing ${if (enabled) "enabled" else "disabled"}")
     }

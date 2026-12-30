@@ -1,5 +1,6 @@
 ﻿package app.aaps.plugins.aps.openAPSAIMI.physio
 
+import app.aaps.core.keys.LongNonKey
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -9,7 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
-import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.keys.BooleanKey
 import app.aaps.plugins.aps.openAPSAIMI.steps.UnifiedActivityProviderMTR
 import java.util.concurrent.TimeUnit
@@ -43,14 +44,13 @@ class AIMIPhysioManagerMTR @Inject constructor(
     private val llmAnalyzer: AIMILLMPhysioAnalyzerMTR, // Optional
     private val unifiedActivityProvider: UnifiedActivityProviderMTR,
     private val pipelineWatchdog: AIMIPhysioPipelineWatchdogMTR,
-    private val sp: SP,
+    private val preferences: Preferences,
     private val aapsLogger: AAPSLogger
 ) {
     
     companion object {
         private const val TAG = "PhysioManager"
         const val WORK_TAG = "AIMI_PHYSIO_15M" // Frequency increased for near real-time context
-        private const val PREF_KEY_LAST_UPDATE = "aimi_physio_last_update_ms"
         
         // Static accessor for Worker
         var instance: AIMIPhysioManagerMTR? = null
@@ -84,7 +84,7 @@ class AIMIPhysioManagerMTR @Inject constructor(
         }
         
         // Restore last update time
-        lastUpdateTime = sp.getLong(PREF_KEY_LAST_UPDATE, 0)
+        lastUpdateTime = preferences.get(LongNonKey.AimiPhysioUpdated)
         
         // Schedule periodic updates
         schedulePeriodicWork()
@@ -344,7 +344,7 @@ class AIMIPhysioManagerMTR @Inject constructor(
             contextStore.updateContext(context, baseline)
 
             lastUpdateTime = System.currentTimeMillis()
-            sp.putLong(PREF_KEY_LAST_UPDATE, lastUpdateTime)
+            preferences.put(LongNonKey.AimiPhysioUpdated, lastUpdateTime)
 
             val totalMs = System.currentTimeMillis() - startTime
 
@@ -391,11 +391,11 @@ class AIMIPhysioManagerMTR @Inject constructor(
     // ═══════════════════════════════════════════════════════════════════════
     
     private fun isEnabled(): Boolean {
-        return sp.getBoolean(BooleanKey.AimiPhysioAssistantEnable.key, false)
+        return preferences.get(BooleanKey.AimiPhysioAssistantEnable)
     }
     
     private fun isLLMEnabled(): Boolean {
-        return sp.getBoolean(BooleanKey.AimiPhysioLLMAnalysisEnable.key, false)
+        return preferences.get(BooleanKey.AimiPhysioLLMAnalysisEnable)
     }
     
     // ═══════════════════════════════════════════════════════════════════════
@@ -421,6 +421,6 @@ class AIMIPhysioManagerMTR @Inject constructor(
         dataRepository.clearCache()
         previousFeatures = null
         lastUpdateTime = 0
-        sp.putLong(PREF_KEY_LAST_UPDATE, 0)
+        preferences.put(LongNonKey.AimiPhysioUpdated, 0)
     }
 }

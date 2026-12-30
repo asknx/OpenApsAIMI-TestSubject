@@ -45,7 +45,7 @@ class NightAlarmNotificationHelper @Inject constructor(
                 setSound(null, null) // Audio driven directly by SpeakerAlarmPlayer
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 600, 300, 600, 300, 900)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
             }
             val soft = NotificationChannel(
                 CHANNEL_SOFT,
@@ -69,7 +69,7 @@ class NightAlarmNotificationHelper @Inject constructor(
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true)
             .setAutoCancel(false)
             // Intentionally NO setDeleteIntent(): swipe must NEVER silence or ACK Level 2 alarm.

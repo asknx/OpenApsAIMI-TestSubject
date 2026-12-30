@@ -47,13 +47,14 @@ class SpeakerAlarmPlayer @Inject constructor(
     private var audioFocusRequest: AudioFocusRequest? = null
     private var savedAlarmVolume: Int? = null
     private var activeForceSpeaker: Boolean = true
-    private var activeTestMode: Boolean = false
+    @Volatile private var activeTestMode: Boolean = false
     private var routingListener: AudioRouting.OnRoutingChangedListener? = null
     private var deviceCallback: AudioDeviceCallback? = null
     private var onTestFinishedCallback: (() -> Unit)? = null
     private var lastRoutedDeviceDesc: String = "idle"
 
     private val testStopRunnable = Runnable {
+        if (!activeTestMode) return@Runnable
         val cb = onTestFinishedCallback
         doStop()
         cb?.invoke()
@@ -65,11 +66,28 @@ class SpeakerAlarmPlayer @Inject constructor(
 
     fun lastRoutedDevice(): String = lastRoutedDeviceDesc
 
-    fun start(config: NightAlarmConfig) {
+    private var onStarted: (() -> Unit)? = null
+    private var started = false
+
+    private fun reportStarted() {
+        started = true
+        val callback = onStarted
+        onStarted = null
+        callback?.invoke()
+    }
+
+    fun stopReal() {
+        handler.post { if (!activeTestMode) doStop() }
+    }
+
+    fun start(config: NightAlarmConfig, onPlaying: () -> Unit = {}) {
         handler.post {
             handler.removeCallbacks(testStopRunnable)
+            val finishedTest = onTestFinishedCallback
             onTestFinishedCallback = null
             activeTestMode = false
+            finishedTest?.invoke()
+            onStarted = onPlaying
             doStart(config)
         }
     }
@@ -81,11 +99,19 @@ class SpeakerAlarmPlayer @Inject constructor(
     ) {
         handler.post {
             handler.removeCallbacks(testStopRunnable)
+            if (player != null && !activeTestMode) {
+                onFinished?.invoke()
+                return@post
+            }
             activeTestMode = true
             onTestFinishedCallback = onFinished
             doStart(config)
             handler.postDelayed(testStopRunnable, durationMs.coerceIn(2_000L, 20_000L))
         }
+    }
+
+    fun stopTest() {
+        handler.post { if (activeTestMode) doStop() }
     }
 
     fun stop() {
@@ -97,6 +123,7 @@ class SpeakerAlarmPlayer @Inject constructor(
         player?.let { existing ->
             activeForceSpeaker = config.forceSpeakerWithBluetooth
             if (activeForceSpeaker) applyPreferredSpeaker(existing)
+            if (started) reportStarted()
             return
         }
 
@@ -144,13 +171,21 @@ class SpeakerAlarmPlayer @Inject constructor(
             mp.setOnPreparedListener { prepared ->
                 if (player === prepared) {
                     if (activeForceSpeaker) applyPreferredSpeaker(prepared)
-                    prepared.start()
+                    try {
+                        prepared.start()
+                    } catch (e: IllegalStateException) {
+                        aapsLogger.error(LTag.NOTIFICATION, "SpeakerAlarmPlayer: start failed", e)
+                        doStop()
+                        return@setOnPreparedListener
+                    }
+                    reportStarted()
                     logCurrentRouting(prepared, "onPrepared")
                 } else {
                     prepared.release()
                 }
             }
-            mp.setOnErrorListener { _, what, extra ->
+            mp.setOnErrorListener { failed, what, extra ->
+                if (player !== failed) return@setOnErrorListener true
                 aapsLogger.error(LTag.NOTIFICATION, "SpeakerAlarmPlayer: MediaPlayer error what=$what extra=$extra")
                 doStop()
                 true
@@ -165,6 +200,8 @@ class SpeakerAlarmPlayer @Inject constructor(
     }
 
     private fun doStop() {
+        started = false
+        onStarted = null
         handler.removeCallbacks(testStopRunnable)
         onTestFinishedCallback = null
         activeTestMode = false
