@@ -1120,22 +1120,25 @@
     <string name="aimi_prefs_gemini_oauth_project_id_title">Gemini OAuth Project ID</string>
     <string name="aimi_prefs_gemini_oauth_project_id_summary">ID проекта Google Cloud (необходим для OAuth-заголовков)</string>
 
-    <!-- Ночные тревоги и эскалация -->
-    <string name="night_alarm_title">Ночные тревоги и эскалация</string>
-    <string name="night_alarm_summary">Программный контроль сбоев подачи, таймаутов, резервуара и сирены в динамик</string>
-    <string name="night_alarm_section_general">Общие и расписание</string>
+    <!-- AIMI — резервные оповещения -->
+    <string name="night_alarm_title">AIMI — резервные оповещения</string>
+    <string name="night_alarm_summary">Резервное дублирование сбоев подачи, таймаутов, резервуара и сирены (не заменяет штатные уведомления)</string>
+    <string name="night_alarm_backup_disclaimer">Модуль работает локально на устройстве, дублирует важные события и не заменяет штатные уведомления помпы и приложения.</string>
+    <string name="night_alarm_section_general">Общие и расписание сирены</string>
     <string name="night_alarm_section_thresholds">Пороги ГК и детекции сбоя</string>
-    <string name="night_alarm_section_reservoir">Умный прогноз резервуара</string>
+    <string name="night_alarm_section_reservoir">Прогноз остатка резервуара</string>
     <string name="night_alarm_section_sound">Звук, наушники и ACK</string>
     <string name="night_alarm_section_permissions">Разрешения устройства</string>
     <string name="night_alarm_section_status">Состояние движка</string>
 
-    <string name="night_alarm_enable_title">Включить политику ночных тревог</string>
-    <string name="night_alarm_enable_summary">Программное выявление провалов/недопоставок SMB и TBR и обрыва связи</string>
-    <string name="night_alarm_24x7_title">Активно 24/7 (игнорировать ночное окно)</string>
-    <string name="night_alarm_24x7_summary">Удобно при болезни или для проверки</string>
-    <string name="night_alarm_window_start_title">Начало ночного окна</string>
-    <string name="night_alarm_window_end_title">Конец ночного окна</string>
+    <string name="night_alarm_enable_title">Включить резервные оповещения AIMI</string>
+    <string name="night_alarm_enable_summary">Круглосуточно отслеживает сбои/недопоставки SMB и TBR, таймауты ответа помпы и резервуар. Дублирует важные события и не заменяет штатные тревоги.</string>
+    <string name="night_alarm_24x7_title">Сирена и вне расписания</string>
+    <string name="night_alarm_24x7_summary">Вне расписания обычно приходит тихое уведомление. При включении сирена звучит круглосуточно только для событий, отвечающих критериям критической тревоги.</string>
+    <string name="night_alarm_window_start_title">Начало окна сирены</string>
+    <string name="night_alarm_window_end_title">Конец окна сирены</string>
+    <string name="night_alarm_schedule_hint">Контроль работает круглосуточно. Расписание определяет только время громкой сирены (часовой пояс устройства; переход через полночь поддерживается). Вне окна приходят локальные тихие уведомления без звука и вибрации.</string>
+    <string name="night_alarm_window_equal_24h">Начало и конец совпадают — окно сирены активно 24 часа.</string>
 
     <string name="night_alarm_bg_rise_title">Порог ГК при растущем тренде (%1$s)</string>
     <string name="night_alarm_min_delta_title">Мин. дельта роста за 5 мин (%1$s)</string>
@@ -1144,8 +1147,8 @@
     <string name="night_alarm_pump_timeout_title">Таймаут ответа помпы (мин)</string>
     <string name="night_alarm_stale_cgm_title">Фолбэк при протухании CGM (мин, 0 = выкл)</string>
 
-    <string name="night_alarm_reservoir_forecast_title">Прогноз остатка до конца ночи</string>
-    <string name="night_alarm_reservoir_forecast_summary">Только по свежему инициализированному значению резервуара</string>
+    <string name="night_alarm_reservoir_forecast_title">Прогноз остатка резервуара</string>
+    <string name="night_alarm_reservoir_forecast_summary">Только по свежему инициализированному значению. В окне сирены считает до конца окна + запас; вне окна и в режиме 24/7 использует горизонт 8 ч + запас.</string>
     <string name="night_alarm_reservoir_margin_title">Страховочный запас (часы)</string>
     <string name="night_alarm_reservoir_floor_title">Мин. абсолютный остаток (ЕД)</string>
 
@@ -1158,26 +1161,30 @@
     <string name="night_alarm_snooze_duration_title">Длительность откладывания / Snooze (мин)</string>
 
     <string name="night_alarm_save">Сохранить настройки</string>
-    <string name="night_alarm_saved">Настройки ночных тревог сохранены</string>
-    <string name="night_alarm_test_start">Тест ночной сирены (8 с)</string>
+    <string name="night_alarm_saved">Настройки резервных оповещений сохранены</string>
+    <string name="night_alarm_test_start">Тест сирены (8 с)</string>
     <string name="night_alarm_test_stop">Остановить сирену</string>
-    <string name="night_alarm_test_notif_title">Тест ночной сирены</string>
+    <string name="night_alarm_test_notif_title">Тест сирены AIMI</string>
     <string name="night_alarm_test_notif_body">Проверка вывода звука во встроенный динамик</string>
 
     <string name="night_alarm_action_ack">Подтвердить (ACK)</string>
     <string name="night_alarm_action_snooze">Отложить</string>
-    <string name="night_alarm_channel_critical_name">Ночные тревоги (критические)</string>
-    <string name="night_alarm_channel_critical_desc">Неотменяемая ночная тревога при сбое подачи инсулина и росте ГК</string>
-    <string name="night_alarm_channel_soft_name">Ночные тревоги (тихие)</string>
-    <string name="night_alarm_channel_soft_desc">Тихий пуш при сбое подачи на ровной/нормальной ГК</string>
-    <string name="night_alarm_soft_title">Внимание: сбой подачи ночью</string>
-    <string name="night_alarm_critical_title">КРИТИЧНО: Проверьте подачу инсулина!</string>
+    <string name="night_alarm_channel_critical_name">AIMI резервные (критические со звуком)</string>
+    <string name="night_alarm_channel_critical_desc">Неотменяемое уведомление в окне сирены при сбое и критериях эскалации</string>
+    <string name="night_alarm_channel_soft_name">AIMI резервные (мягкие в окне)</string>
+    <string name="night_alarm_channel_soft_desc">Уведомление в окне сирены при сбое без критериев эскалации</string>
+    <string name="night_alarm_channel_silent_name">AIMI резервные (тихие вне расписания)</string>
+    <string name="night_alarm_channel_silent_desc">Локальные тихие уведомления вне окна сирены: без звука, вибрации и повышения громкости</string>
+    <string name="night_alarm_soft_title">AIMI (резерв): сбой подачи</string>
+    <string name="night_alarm_silent_soft_title">AIMI (тихо, резерв): предупреждение</string>
+    <string name="night_alarm_silent_critical_title">AIMI (тихо, резерв): КРИТИЧНО — проверьте подачу!</string>
+    <string name="night_alarm_critical_title">КРИТИЧНО (резерв AIMI): Проверьте подачу инсулина!</string>
 
     <string name="night_alarm_reason_failures">Подряд провалов подачи: %1$d</string>
     <string name="night_alarm_reason_partial">Частичная недопоставка SMB (%1$s)</string>
     <string name="night_alarm_reason_timeout">Нет ответа помпы %1$d мин</string>
     <string name="night_alarm_reason_res_floor">Резервуар ниже минимума (%1$s ЕД)</string>
-    <string name="night_alarm_reason_res_forecast">Не хватит резервуара до утра (%1$s ЕД &lt; нужно %2$s ЕД)</string>
+    <string name="night_alarm_reason_res_forecast">Недостаточно резервуара по прогнозу (%1$s ЕД &lt; нужно %2$s ЕД)</string>
     <string name="night_alarm_reason_stale_cgm">CGM устарел (%1$d мин) на фоне сбоя подачи</string>
     <string name="night_alarm_reason_bg_rising">ГК высокая и растёт</string>
     <string name="night_alarm_reason_bg_ceiling">ГК выше жёсткого потолка</string>
@@ -1189,7 +1196,15 @@
     <string name="night_alarm_perm_ok">Выдано</string>
     <string name="night_alarm_perm_missing">Открыть</string>
 
-    <string name="night_alarm_status_level">Уровень: %1$s</string>
+    <string name="night_alarm_status_level">Важность: %1$s</string>
+    <string name="night_alarm_status_mode">Режим оповещения: %1$s</string>
+    <string name="night_alarm_mode_none">нет активного оповещения</string>
+    <string name="night_alarm_mode_silent">тихий локальный пуш (вне окна сирены)</string>
+    <string name="night_alarm_mode_soft">мягкое уведомление (в окне сирены)</string>
+    <string name="night_alarm_mode_critical">критическая сирена</string>
+    <string name="night_alarm_status_muted">Временно приглушено (общее Mute, без ACK)</string>
+    <string name="night_alarm_status_acked">Подтверждено (ACK)</string>
+    <string name="night_alarm_status_snoozed">Отложено (Snooze)</string>
     <string name="night_alarm_status_failures">Подряд сбоев: %1$d</string>
     <string name="night_alarm_status_last_resp">Последний ответ помпы: %1$s</string>
     <string name="night_alarm_status_reservoir">Резервуар: %1$s</string>
@@ -1218,7 +1233,7 @@
     <string name="sys_perm_summary_detail">Обязательные %1$d/%2$d • Опционально не выданы: %3$d</string>
 
     <string name="sys_perm_cat_pump">Помпа и работа в фоне</string>
-    <string name="sys_perm_cat_notifications">Уведомления и ночная сирена</string>
+    <string name="sys_perm_cat_notifications">Уведомления и резервная сирена</string>
     <string name="sys_perm_cat_optional">Опциональные функции AIMI</string>
 
     <string name="sys_perm_status_granted">Выдано</string>
@@ -1238,7 +1253,7 @@
     <string name="sys_perm_bt_title">Bluetooth (помпа)</string>
     <string name="sys_perm_bt_desc">BLUETOOTH_CONNECT и BLUETOOTH_SCAN на Android 12+ (или геолокация на старых версиях)</string>
     <string name="sys_perm_battery_title">Батарея без ограничений</string>
-    <string name="sys_perm_battery_desc">Не даёт Android усыплять петлю и тикер ночных тревог</string>
+    <string name="sys_perm_battery_desc">Не даёт Android усыплять петлю и тикер резервных оповещений</string>
     <string name="sys_perm_exact_alarm_title">Точные будильники и напоминания</string>
     <string name="sys_perm_exact_alarm_desc">Нужны на Android 12+ для своевременных тревог и пробуждения экрана</string>
     <string name="sys_perm_notifications_title">Уведомления (POST_NOTIFICATIONS)</string>
@@ -1247,10 +1262,12 @@
     <string name="sys_perm_dnd_desc">Позволяет временно поднимать громкость STREAM_ALARM поверх DND и возвращать после ACK</string>
     <string name="sys_perm_fullscreen_title">Полноэкранные уведомления</string>
     <string name="sys_perm_fullscreen_desc">Разрешает показывать критические тревоги поверх экрана на Android 14+</string>
-    <string name="sys_perm_ch_critical_title">Канал: Ночные тревоги (критические)</string>
+    <string name="sys_perm_ch_critical_title">Канал: AIMI резервные (критические)</string>
     <string name="sys_perm_ch_critical_desc">Должен быть включён с важностью HIGH для срочной сирены</string>
-    <string name="sys_perm_ch_soft_title">Канал: Ночные тревоги (тихие)</string>
-    <string name="sys_perm_ch_soft_desc">Должен быть включён (важность DEFAULT) для тихих ночных предупреждений</string>
+    <string name="sys_perm_ch_soft_title">Канал: AIMI резервные (мягкие)</string>
+    <string name="sys_perm_ch_soft_desc">Должен быть включён (важность DEFAULT) для предупреждений в окне сирены</string>
+    <string name="sys_perm_ch_silent_title">Канал: AIMI резервные (тихие вне расписания)</string>
+    <string name="sys_perm_ch_silent_desc">Должен быть включён (важность LOW, без звука и вибрации) для тихих локальных пушей вне окна сирены</string>
     <string name="sys_perm_ch_ai_title">Канал: ИИ-отчёты AIMI</string>
     <string name="sys_perm_ch_ai_desc">Должен быть включён (важность DEFAULT) для пушей о новых отчётах</string>
     <string name="sys_perm_camera_title">Камера (Meal Advisor)</string>

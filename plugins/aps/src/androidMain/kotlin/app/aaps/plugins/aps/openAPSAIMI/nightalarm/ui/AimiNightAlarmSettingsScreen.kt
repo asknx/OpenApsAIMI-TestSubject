@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.aaps.plugins.aps.R
+import app.aaps.plugins.aps.nightalarm.AlarmDeliveryMode
 import app.aaps.plugins.aps.nightalarm.AlarmLevel
 import app.aaps.plugins.aps.nightalarm.NightAlarmConfig
 import app.aaps.plugins.aps.openAPSAIMI.nightalarm.NightAlarmRuntimeState
@@ -117,6 +118,13 @@ fun AimiNightAlarmSettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // 0. Backup Disclaimer
+            Text(
+                text = stringResource(R.string.night_alarm_backup_disclaimer),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
             // 1. Live Engine Status
             SectionCard(title = stringResource(R.string.night_alarm_section_status)) {
                 Text(
@@ -124,6 +132,35 @@ fun AimiNightAlarmSettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold
                 )
+                val modeLabel = when (runtimeState.deliveryMode) {
+                    AlarmDeliveryMode.NONE -> stringResource(R.string.night_alarm_mode_none)
+                    AlarmDeliveryMode.SILENT_BACKUP_PUSH -> stringResource(R.string.night_alarm_mode_silent)
+                    AlarmDeliveryMode.SOFT_PUSH -> stringResource(R.string.night_alarm_mode_soft)
+                    AlarmDeliveryMode.CRITICAL_SIREN -> stringResource(R.string.night_alarm_mode_critical)
+                }
+                Text(
+                    text = stringResource(R.string.night_alarm_status_mode, modeLabel),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (runtimeState.isAcked) {
+                    Text(
+                        text = stringResource(R.string.night_alarm_status_acked),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (runtimeState.snoozedUntilMs != null) {
+                    Text(
+                        text = stringResource(R.string.night_alarm_status_snoozed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                } else if (runtimeState.isMuted) {
+                    Text(
+                        text = stringResource(R.string.night_alarm_status_muted),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
                 Text(
                     text = stringResource(R.string.night_alarm_status_failures, runtimeState.consecutiveFailures),
                     style = MaterialTheme.typography.bodySmall
@@ -173,6 +210,11 @@ fun AimiNightAlarmSettingsScreen(
                     onCheckedChange = { onFormChange(form.copy(enabled = it)) }
                 )
                 HorizontalDivider()
+                Text(
+                    text = stringResource(R.string.night_alarm_schedule_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 SwitchRow(
                     title = stringResource(R.string.night_alarm_24x7_title),
                     summary = stringResource(R.string.night_alarm_24x7_summary),
@@ -217,6 +259,17 @@ fun AimiNightAlarmSettingsScreen(
                             )
                         }
                     }
+                }
+                if (
+                    !form.ignoreWindow24x7 &&
+                    form.windowStartHour == form.windowEndHour &&
+                    form.windowStartMinute == form.windowEndMinute
+                ) {
+                    Text(
+                        text = stringResource(R.string.night_alarm_window_equal_24h),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 

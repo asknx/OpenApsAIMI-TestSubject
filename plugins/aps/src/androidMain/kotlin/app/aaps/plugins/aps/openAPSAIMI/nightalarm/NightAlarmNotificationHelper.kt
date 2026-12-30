@@ -16,10 +16,12 @@ import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 
 /**
- * Manages dedicated Android system notification channels for Night Alarm Policy:
+ * Manages dedicated Android system notification channels for AIMI Backup Alerts:
  * - `night_alarm_critical` (IMPORTANCE_HIGH, `setOngoing(true)`, NO swipe-mute deleteIntent,
  *   explicit ACK & Snooze actions; audio owned by [SpeakerAlarmPlayer]).
- * - `night_alarm_soft` (IMPORTANCE_DEFAULT, quiet tray notification for Level 1).
+ * - `night_alarm_soft` (IMPORTANCE_DEFAULT, in-window notification for soft warnings).
+ * - `night_alarm_silent` (IMPORTANCE_LOW, sound=null, vibration=false, silent local backup
+ *   notification posted outside the siren schedule).
  */
 @SingleIn(AppScope::class)
 class NightAlarmNotificationHelper @Inject constructor(
@@ -55,8 +57,20 @@ class NightAlarmNotificationHelper @Inject constructor(
                 description = context.getString(R.string.night_alarm_channel_soft_desc)
                 setShowBadge(true)
             }
+            val silent = NotificationChannel(
+                CHANNEL_SILENT,
+                context.getString(R.string.night_alarm_channel_silent_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = context.getString(R.string.night_alarm_channel_silent_desc)
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(true)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+            }
             mgr.createNotificationChannel(critical)
             mgr.createNotificationChannel(soft)
+            mgr.createNotificationChannel(silent)
         }
     }
 
@@ -99,10 +113,52 @@ class NightAlarmNotificationHelper @Inject constructor(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            // Intentionally NO setDeleteIntent(): swipe is never explicit ACK.
             .setContentIntent(openNightAlarmSettingsIntent())
             .build()
 
         notifySafely(NOTIFICATION_ID_SOFT, notification)
+    }
+
+    /**
+     * Posts a strictly silent local notification outside the siren schedule:
+     * no sound, no vibration, no volume boost, no speaker routing override.
+     * Preserves visible severity and failure reasons; swipe is never treated as ACK.
+     */
+    fun showSilentBackupNotification(title: String, body: String, showActions: Boolean) {
+        ensureChannels()
+        val builder = NotificationCompat.Builder(context, CHANNEL_SILENT)
+            .setSmallIcon(app.aaps.core.ui.R.drawable.ic_audit_monitor)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setSilent(true)
+            .setSound(null)
+            .setVibrate(null)
+            .setDefaults(0)
+            .setOnlyAlertOnce(true)
+            .setOngoing(showActions)
+            .setAutoCancel(false)
+            // Intentionally NO setDeleteIntent(): swipe is never explicit ACK.
+            .setContentIntent(openNightAlarmSettingsIntent())
+
+        if (showActions) {
+            builder
+                .addAction(
+                    0,
+                    context.getString(R.string.night_alarm_action_ack),
+                    actionBroadcastIntent(ACTION_ACK, REQUEST_CODE_ACK)
+                )
+                .addAction(
+                    0,
+                    context.getString(R.string.night_alarm_action_snooze),
+                    actionBroadcastIntent(ACTION_SNOOZE, REQUEST_CODE_SNOOZE)
+                )
+        }
+
+        notifySafely(NOTIFICATION_ID_SILENT, builder.build())
     }
 
     fun showTestNotification() {
@@ -129,11 +185,14 @@ class NightAlarmNotificationHelper @Inject constructor(
 
     fun cancelSoft() = mgr.cancel(NOTIFICATION_ID_SOFT)
 
+    fun cancelSilent() = mgr.cancel(NOTIFICATION_ID_SILENT)
+
     fun cancelTest() = mgr.cancel(NOTIFICATION_ID_TEST)
 
     fun cancelAll() {
         cancelCritical()
         cancelSoft()
+        cancelSilent()
         cancelTest()
     }
 
@@ -176,10 +235,12 @@ class NightAlarmNotificationHelper @Inject constructor(
     companion object {
         const val CHANNEL_CRITICAL = "night_alarm_critical"
         const val CHANNEL_SOFT = "night_alarm_soft"
+        const val CHANNEL_SILENT = "night_alarm_silent"
 
         const val NOTIFICATION_ID_CRITICAL = 9101
         const val NOTIFICATION_ID_SOFT = 9102
         const val NOTIFICATION_ID_TEST = 9103
+        const val NOTIFICATION_ID_SILENT = 9104
 
         const val ACTION_ACK = "app.aaps.aimi.NIGHT_ALARM_ACK"
         const val ACTION_SNOOZE = "app.aaps.aimi.NIGHT_ALARM_SNOOZE"

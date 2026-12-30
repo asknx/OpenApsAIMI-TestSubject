@@ -38,9 +38,12 @@ data class NightAlarmConfig(
 
     /**
      * Returns true when [minuteOfDay] (0..1439, local device timezone) falls inside the active
-     * night window, or when [ignoreWindow24x7] is enabled.
+     * siren window, or when [ignoreWindow24x7] ("siren outside schedule too") is enabled.
      * Supports overnight windows crossing midnight (e.g. 23:00 -> 11:00) and same-day windows.
-     * Equal start and end means full 24h coverage.
+     * Equal start and end means full 24h siren coverage.
+     *
+     * Note: Fault detection always runs 24/7 when [enabled] is true; this window controls only
+     * whether loud siren/audio escalation (vs. silent local backup notification) is allowed.
      */
     fun isWithinWindow(minuteOfDay: Int): Boolean {
         if (ignoreWindow24x7) return true
@@ -55,9 +58,9 @@ data class NightAlarmConfig(
     }
 
     /**
-     * Remaining minutes until the end of the current night window.
-     * When [ignoreWindow24x7] is true or start == end, returns 8 hours (480 min) as a sensible
-     * horizon for the reservoir forecast calculation.
+     * Remaining minutes until the end of the current siren window.
+     * Returns 0 outside the window (when [ignoreWindow24x7] is false).
+     * When [ignoreWindow24x7] is true or start == end, returns 8 hours (480 min).
      */
     fun remainingWindowMinutes(minuteOfDay: Int): Int {
         if (!isWithinWindow(minuteOfDay)) return 0
@@ -70,6 +73,23 @@ data class NightAlarmConfig(
         } else {
             (MINUTES_PER_DAY - m) + end
         }
+    }
+
+    /**
+     * Forecast horizon (in minutes) used for reservoir depletion estimation:
+     * - Inside the scheduled window (when [ignoreWindow24x7] is false and start != end):
+     *   uses the exact remaining time until the window ends (preserving the night formula).
+     * - Outside the window, in 24/7 mode, or when start == end:
+     *   uses [DEFAULT_24X7_FORECAST_MINUTES] (8 hours) instead of 0 so daytime checks remain
+     *   meaningful and are not collapsed to just the safety margin.
+     */
+    fun forecastHorizonMinutes(minuteOfDay: Int): Int {
+        val start = startMinuteOfDay
+        val end = endMinuteOfDay
+        if (ignoreWindow24x7 || start == end || !isWithinWindow(minuteOfDay)) {
+            return DEFAULT_24X7_FORECAST_MINUTES
+        }
+        return remainingWindowMinutes(minuteOfDay)
     }
 
     fun formatStartTime(): String = formatTime(windowStartHour, windowStartMinute)

@@ -6,6 +6,20 @@ enum class AlarmLevel {
     CRITICAL_SIREN
 }
 
+/**
+ * How an evaluated event should be delivered to the user right now.
+ * Separates detection & severity ([AlarmLevel]) from delivery schedule/audio routing.
+ */
+enum class AlarmDeliveryMode {
+    NONE,
+    /** Outside siren schedule (and `ignoreWindow24x7 == false`): quiet local notification only. */
+    SILENT_BACKUP_PUSH,
+    /** Inside siren schedule: fault detected without escalation criteria. */
+    SOFT_PUSH,
+    /** Inside siren schedule (or `ignoreWindow24x7 == true`): fault with escalation criteria. */
+    CRITICAL_SIREN
+}
+
 enum class NightAlarmReason {
     CONSECUTIVE_DELIVERY_FAILURES,
     PARTIAL_DELIVERY,
@@ -37,34 +51,60 @@ data class NightAlarmDecision(
     val snoozedUntilMs: Long?,
     val estimatedReservoirHoursLeft: Double?,
     val requiredReservoirUnits: Double?,
-    val cgmAgeMinutes: Double?
+    val cgmAgeMinutes: Double?,
+    val deliveryMode: AlarmDeliveryMode = when (level) {
+        AlarmLevel.NONE -> AlarmDeliveryMode.NONE
+        AlarmLevel.SOFT_PUSH -> AlarmDeliveryMode.SOFT_PUSH
+        AlarmLevel.CRITICAL_SIREN -> AlarmDeliveryMode.CRITICAL_SIREN
+    },
+    val sirenWindowActive: Boolean = deliveryMode == AlarmDeliveryMode.SOFT_PUSH ||
+        deliveryMode == AlarmDeliveryMode.CRITICAL_SIREN,
+    val isMuted: Boolean = false,
+    val mutedUntilMs: Long? = null,
+    val shouldShowNotification: Boolean = deliveryMode != AlarmDeliveryMode.NONE &&
+        !isAcked &&
+        snoozedUntilMs == null
 ) {
     val allReasons: List<NightAlarmReason> get() = faultReasons + escalationReasons
 }
 
 /**
- * Pure Kotlin state machine implementing the Night Alarm Policy:
- * - Scenario A: Normal night (even BG 10–12 mmol/L while loop delivers SMB cleanly) -> NONE.
- * - Scenario B: Delivery/connection/reservoir fault + calm/stable BG -> SOFT_PUSH (Level 1).
- * - Scenario C: Fault + (BG >= rise threshold & rising OR BG >= hard ceiling OR stale CGM fallback) -> CRITICAL_SIREN (Level 2).
- * - Scenario D: Outside night window (and 24/7 disabled) -> NONE.
+ * Pure Kotlin state machine implementing AIMI Backup Alerts (formerly Night Alarm Policy):
+ * - When `config.enabled == false` -> NONE / no notification / no audio.
+ * - When `config.enabled == true`, fault detection and severity evaluation run 24/7:
+ *   - No fault (even BG 10–12 mmol/L while loop delivers cleanly) -> NONE.
+ *   - Fault + calm/stable BG -> severity SOFT_PUSH.
+ *   - Fault + (BG >= rise threshold & rising OR BG >= hard ceiling OR stale CGM fallback) -> severity CRITICAL_SIREN.
+ * - Delivery mode depends on the siren schedule (`isWithinWindow` / `ignoreWindow24x7`):
+ *   - Inside schedule (or `ignoreWindow24x7 == true`): SOFT_PUSH or CRITICAL_SIREN.
+ *   - Outside schedule (and `ignoreWindow24x7 == false`): SILENT_BACKUP_PUSH (preserves visible
+ *     severity and reasons with zero siren/sound/vibration/volume boost/speaker forcing).
  *
- * Level 2 siren repeats every `repeatIntervalMinutes` until explicit [acknowledge] or [snooze]
- * (or until the underlying fault clears). Swipe must never call [acknowledge].
+ * A silent daytime backup push never calls [markRang], so entering the siren window during an
+ * active critical episode evaluates immediately (respecting explicit ACK, Snooze, and Mute).
+ *
+ * Explicit ACK breaks only via [acknowledge] (never swipe and never global Mute).
+ * Global Mute ([mute]) silences audio temporarily without setting [isAcked].
  */
 class NightAlarmPolicy {
 
     private var ackedCurrentEpisode: Boolean = false
     private var snoozedUntilMs: Long? = null
+    private var mutedUntilMs: Long? = null
     private var lastRingMs: Long? = null
+    private var lastEvaluationMs: Long? = null
     private var activeFaultSignature: Set<NightAlarmReason> = emptySet()
+    private var previousLevel: AlarmLevel = AlarmLevel.NONE
 
     fun evaluate(
         config: NightAlarmConfig,
         input: NightAlarmEvaluationInput
     ): NightAlarmDecision {
-        if (!config.enabled || !config.isWithinWindow(input.localMinuteOfDay)) {
+        val cgmAge = cgmAgeMinutes(input.nowMs, input.bgTimestampMs)
+
+        if (!config.enabled) {
             clearEpisodeState()
+            lastEvaluationMs = input.nowMs
             return NightAlarmDecision(
                 level = AlarmLevel.NONE,
                 faultReasons = emptyList(),
@@ -74,10 +114,16 @@ class NightAlarmPolicy {
                 snoozedUntilMs = null,
                 estimatedReservoirHoursLeft = null,
                 requiredReservoirUnits = null,
-                cgmAgeMinutes = cgmAgeMinutes(input.nowMs, input.bgTimestampMs)
+                cgmAgeMinutes = cgmAge,
+                deliveryMode = AlarmDeliveryMode.NONE,
+                sirenWindowActive = false,
+                isMuted = false,
+                mutedUntilMs = null,
+                shouldShowNotification = false
             )
         }
 
+        val sirenWindowActive = config.isWithinWindow(input.localMinuteOfDay)
         val faultReasons = mutableListOf<NightAlarmReason>()
         val health = input.health
 
@@ -89,7 +135,7 @@ class NightAlarmPolicy {
             faultReasons += NightAlarmReason.PARTIAL_DELIVERY
         }
 
-        // 2. Wall-clock pump response timeout (catches abrupt lithium battery death)
+        // 2. Wall-clock pump response timeout (does NOT assert occlusion or zero delivery)
         val timeoutMin = config.pumpTimeoutMinutes.coerceAtLeast(1).toDouble()
         val respAge = health.minutesSinceLastResponse
         if (respAge != null && respAge >= timeoutMin) {
@@ -110,7 +156,7 @@ class NightAlarmPolicy {
             val hourlyRate = input.expectedHourlyInsulinUnits?.takeIf { it > 0.0 }
             if (hourlyRate != null) {
                 estimatedHoursLeft = resUnits / hourlyRate
-                val remainingHours = config.remainingWindowMinutes(input.localMinuteOfDay) / 60.0
+                val remainingHours = config.forecastHorizonMinutes(input.localMinuteOfDay) / 60.0
                 val horizonHours = remainingHours + config.reservoirSafetyMarginHours.coerceAtLeast(0)
                 requiredUnits = hourlyRate * horizonHours
                 if (resUnits < requiredUnits) {
@@ -124,6 +170,7 @@ class NightAlarmPolicy {
 
         if (faultReasons.isEmpty()) {
             clearEpisodeState()
+            lastEvaluationMs = input.nowMs
             return NightAlarmDecision(
                 level = AlarmLevel.NONE,
                 faultReasons = emptyList(),
@@ -133,15 +180,19 @@ class NightAlarmPolicy {
                 snoozedUntilMs = null,
                 estimatedReservoirHoursLeft = estimatedHoursLeft,
                 requiredReservoirUnits = requiredUnits,
-                cgmAgeMinutes = cgmAgeMinutes(input.nowMs, input.bgTimestampMs)
+                cgmAgeMinutes = cgmAge,
+                deliveryMode = AlarmDeliveryMode.NONE,
+                sirenWindowActive = sirenWindowActive,
+                isMuted = false,
+                mutedUntilMs = null,
+                shouldShowNotification = false
             )
         }
 
         // Evaluate escalation criteria (BG rising above threshold, hard ceiling, or stale CGM blind mode)
         val escalationReasons = mutableListOf<NightAlarmReason>()
-        val ageMin = cgmAgeMinutes(input.nowMs, input.bgTimestampMs)
         val cgmStaleFallbackEnabled = config.staleCgmFallbackMinutes > 0
-        val isCgmStale = ageMin == null || (cgmStaleFallbackEnabled && ageMin >= config.staleCgmFallbackMinutes)
+        val isCgmStale = cgmAge == null || (cgmStaleFallbackEnabled && cgmAge >= config.staleCgmFallbackMinutes)
 
         if (cgmStaleFallbackEnabled && isCgmStale) {
             escalationReasons += NightAlarmReason.STALE_CGM_WITH_FAULT
@@ -149,7 +200,7 @@ class NightAlarmPolicy {
 
         val bg = input.bgMgdl
         val delta = input.delta5mMgdl
-        val bgIsFreshForRule = bg != null && (ageMin == null || !cgmStaleFallbackEnabled || ageMin < config.staleCgmFallbackMinutes)
+        val bgIsFreshForRule = bg != null && (cgmAge == null || !cgmStaleFallbackEnabled || cgmAge < config.staleCgmFallbackMinutes)
         if (bgIsFreshForRule) {
             if (bg >= config.hardBgCeilingMgdl) {
                 escalationReasons += NightAlarmReason.BG_ABOVE_CEILING
@@ -165,34 +216,71 @@ class NightAlarmPolicy {
             AlarmLevel.SOFT_PUSH
         }
 
-        // Reset ACK only if this is a strictly escalated or brand-new fault signature
+        val deliveryMode = when {
+            !sirenWindowActive -> AlarmDeliveryMode.SILENT_BACKUP_PUSH
+            level == AlarmLevel.CRITICAL_SIREN -> AlarmDeliveryMode.CRITICAL_SIREN
+            else -> AlarmDeliveryMode.SOFT_PUSH
+        }
+
+        // Handle backward clock jumps so timers cannot stall indefinitely
+        val snoozeDurationMs = config.snoozeDurationMinutes.coerceAtLeast(1) * 60_000L
+        val prevEvalMs = lastEvaluationMs
+        if (prevEvalMs != null && input.nowMs < prevEvalMs) {
+            lastRingMs = null
+            snoozedUntilMs?.let { until ->
+                if (until - input.nowMs > snoozeDurationMs) snoozedUntilMs = input.nowMs + snoozeDurationMs
+            }
+            mutedUntilMs?.let { until ->
+                if (until - input.nowMs > snoozeDurationMs) mutedUntilMs = input.nowMs + snoozeDurationMs
+            }
+        }
+        lastEvaluationMs = input.nowMs
+
+        // Re-arm on a brand-new reason, escalation from SOFT_PUSH to CRITICAL_SIREN, or hard ceiling breakthrough
         val signature = (faultReasons + escalationReasons).toSet()
         if (activeFaultSignature.isEmpty()) {
             activeFaultSignature = signature
-        } else if (
-            level == AlarmLevel.CRITICAL_SIREN &&
-            escalationReasons.contains(NightAlarmReason.BG_ABOVE_CEILING) &&
-            !activeFaultSignature.contains(NightAlarmReason.BG_ABOVE_CEILING)
-        ) {
-            // Crossing the hard ceiling breaks through a previous ACK for safety
-            ackedCurrentEpisode = false
-            snoozedUntilMs = null
-            activeFaultSignature = signature
         } else {
+            val isNewCeiling = escalationReasons.contains(NightAlarmReason.BG_ABOVE_CEILING) &&
+                !activeFaultSignature.contains(NightAlarmReason.BG_ABOVE_CEILING)
+            val escalatedToCritical = previousLevel == AlarmLevel.SOFT_PUSH &&
+                level == AlarmLevel.CRITICAL_SIREN
+            val hasNewReason = !activeFaultSignature.containsAll(signature)
+
+            if (isNewCeiling || escalatedToCritical || hasNewReason) {
+                ackedCurrentEpisode = false
+                snoozedUntilMs = null
+                mutedUntilMs = null
+                lastRingMs = null
+            }
             activeFaultSignature = signature
         }
+        previousLevel = level
 
-        // Clear expired snooze
+        // Clear expired snooze and temporary global mute
         val currentSnooze = snoozedUntilMs
         if (currentSnooze != null && input.nowMs >= currentSnooze) {
             snoozedUntilMs = null
         }
+        val currentMute = mutedUntilMs
+        if (currentMute != null && input.nowMs >= currentMute) {
+            mutedUntilMs = null
+        }
 
+        val isMuted = mutedUntilMs != null
         val repeatMs = config.repeatIntervalMinutes.coerceAtLeast(1) * 60_000L
-        val canRing = level == AlarmLevel.CRITICAL_SIREN &&
+        val canRing = deliveryMode == AlarmDeliveryMode.CRITICAL_SIREN &&
+            !ackedCurrentEpisode &&
+            snoozedUntilMs == null &&
+            !isMuted
+        val shouldRingNow = canRing && (
+            lastRingMs == null ||
+                input.nowMs < lastRingMs!! ||
+                (input.nowMs - lastRingMs!!) >= repeatMs
+            )
+        val shouldShowNotification = deliveryMode != AlarmDeliveryMode.NONE &&
             !ackedCurrentEpisode &&
             snoozedUntilMs == null
-        val shouldRingNow = canRing && (lastRingMs == null || (input.nowMs - lastRingMs!!) >= repeatMs)
 
         return NightAlarmDecision(
             level = level,
@@ -203,7 +291,12 @@ class NightAlarmPolicy {
             snoozedUntilMs = snoozedUntilMs,
             estimatedReservoirHoursLeft = estimatedHoursLeft,
             requiredReservoirUnits = requiredUnits,
-            cgmAgeMinutes = ageMin
+            cgmAgeMinutes = cgmAge,
+            deliveryMode = deliveryMode,
+            sirenWindowActive = sirenWindowActive,
+            isMuted = isMuted,
+            mutedUntilMs = mutedUntilMs,
+            shouldShowNotification = shouldShowNotification
         )
     }
 
@@ -211,10 +304,11 @@ class NightAlarmPolicy {
         lastRingMs = nowMs
     }
 
-    /** Explicit user acknowledgement via ACK button only. Never invoke on swipe. */
+    /** Explicit user acknowledgement via ACK button only. Never invoke on swipe or global Mute. */
     fun acknowledge(nowMs: Long) {
         ackedCurrentEpisode = true
         snoozedUntilMs = null
+        mutedUntilMs = null
         lastRingMs = nowMs
     }
 
@@ -222,6 +316,18 @@ class NightAlarmPolicy {
     fun snooze(nowMs: Long, config: NightAlarmConfig) {
         val durationMs = config.snoozeDurationMinutes.coerceAtLeast(1) * 60_000L
         snoozedUntilMs = nowMs + durationMs
+        mutedUntilMs = null
+        lastRingMs = null
+    }
+
+    /**
+     * Temporary audio silence triggered by global Mute (`EventMuteAllAlarms`).
+     * Does NOT mark the episode as explicitly ACKed and preserves notification visibility.
+     * Re-arms automatically after `snoozeDurationMinutes` if the fault is still active.
+     */
+    fun mute(nowMs: Long, config: NightAlarmConfig) {
+        val durationMs = config.snoozeDurationMinutes.coerceAtLeast(1) * 60_000L
+        mutedUntilMs = nowMs + durationMs
         lastRingMs = null
     }
 
@@ -229,11 +335,15 @@ class NightAlarmPolicy {
 
     fun snoozedUntil(): Long? = snoozedUntilMs
 
+    fun mutedUntil(): Long? = mutedUntilMs
+
     private fun clearEpisodeState() {
         ackedCurrentEpisode = false
         snoozedUntilMs = null
+        mutedUntilMs = null
         lastRingMs = null
         activeFaultSignature = emptySet()
+        previousLevel = AlarmLevel.NONE
     }
 
     private fun cgmAgeMinutes(nowMs: Long, bgTimestampMs: Long?): Double? {

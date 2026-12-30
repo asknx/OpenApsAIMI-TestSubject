@@ -1040,22 +1040,25 @@
     <string name="aimi_adv_apply_settings">Apply Settings</string>
     <string name="aimi_adv_report_title">Clinical Report &amp; Analysis</string>
 
-    <!-- Night Alarm Policy & Escalation Engine -->
-    <string name="night_alarm_title">Night Alarms &amp; Escalation</string>
-    <string name="night_alarm_summary">Software-level delivery failure, timeout, reservoir &amp; speaker siren settings</string>
-    <string name="night_alarm_section_general">General &amp; Schedule</string>
+    <!-- AIMI Backup Alerts -->
+    <string name="night_alarm_title">AIMI Backup Alerts</string>
+    <string name="night_alarm_summary">Backup duplication of delivery failures, timeouts, reservoir &amp; siren (does not replace standard alerts)</string>
+    <string name="night_alarm_backup_disclaimer">Runs locally on this device, duplicates important events, and does not replace standard pump or app notifications.</string>
+    <string name="night_alarm_section_general">General &amp; Siren Schedule</string>
     <string name="night_alarm_section_thresholds">BG &amp; Delivery Fault Thresholds</string>
-    <string name="night_alarm_section_reservoir">Smart Reservoir Forecast</string>
+    <string name="night_alarm_section_reservoir">Reservoir Forecast</string>
     <string name="night_alarm_section_sound">Audio, Headphones &amp; ACK</string>
     <string name="night_alarm_section_permissions">Device Permissions</string>
     <string name="night_alarm_section_status">Engine Status</string>
 
-    <string name="night_alarm_enable_title">Enable Night Alarm Policy</string>
-    <string name="night_alarm_enable_summary">Detect failed/partial SMB/TBR deliveries and pump timeouts in software</string>
-    <string name="night_alarm_24x7_title">Active 24/7 (ignore night window)</string>
-    <string name="night_alarm_24x7_summary">Useful during illness or testing</string>
-    <string name="night_alarm_window_start_title">Night window start</string>
-    <string name="night_alarm_window_end_title">Night window end</string>
+    <string name="night_alarm_enable_title">Enable AIMI Backup Alerts</string>
+    <string name="night_alarm_enable_summary">Monitors failed/partial SMB/TBR deliveries, pump response timeouts, and reservoir 24/7. Duplicates important events and does not replace standard alerts.</string>
+    <string name="night_alarm_24x7_title">Siren outside schedule too</string>
+    <string name="night_alarm_24x7_summary">Outside the schedule, a silent notification is normally posted. When enabled, the siren sounds 24/7 only for events meeting critical alarm criteria.</string>
+    <string name="night_alarm_window_start_title">Siren window start</string>
+    <string name="night_alarm_window_end_title">Siren window end</string>
+    <string name="night_alarm_schedule_hint">Detection runs 24/7. The schedule only controls when the loud siren is active (device timezone; overnight windows supported). Outside the window, quiet local notifications are posted without sound or vibration.</string>
+    <string name="night_alarm_window_equal_24h">Start and end are equal — siren window is active 24 hours.</string>
 
     <string name="night_alarm_bg_rise_title">BG threshold when rising (%1$s)</string>
     <string name="night_alarm_min_delta_title">Min 5-min rise delta (%1$s)</string>
@@ -1064,8 +1067,8 @@
     <string name="night_alarm_pump_timeout_title">Pump response timeout (min)</string>
     <string name="night_alarm_stale_cgm_title">Stale CGM blind-mode fallback (min, 0 = off)</string>
 
-    <string name="night_alarm_reservoir_forecast_title">Forecast reservoir to end of night</string>
-    <string name="night_alarm_reservoir_forecast_summary">Requires fresh initialized reading from the pump</string>
+    <string name="night_alarm_reservoir_forecast_title">Forecast remaining reservoir</string>
+    <string name="night_alarm_reservoir_forecast_summary">Requires a fresh initialized reading. Inside the siren window, forecasts to window end + margin; outside the window and in 24/7 mode, uses an 8 h horizon + margin.</string>
     <string name="night_alarm_reservoir_margin_title">Extra safety margin (hours)</string>
     <string name="night_alarm_reservoir_floor_title">Minimum absolute reserve (U)</string>
 
@@ -1078,26 +1081,30 @@
     <string name="night_alarm_snooze_duration_title">Snooze duration (min)</string>
 
     <string name="night_alarm_save">Save Settings</string>
-    <string name="night_alarm_saved">Night alarm settings saved</string>
-    <string name="night_alarm_test_start">Test Night Siren (8 s)</string>
+    <string name="night_alarm_saved">Backup alert settings saved</string>
+    <string name="night_alarm_test_start">Test Siren (8 s)</string>
     <string name="night_alarm_test_stop">Stop Siren</string>
-    <string name="night_alarm_test_notif_title">Night Siren Test</string>
+    <string name="night_alarm_test_notif_title">AIMI Siren Test</string>
     <string name="night_alarm_test_notif_body">Verifying built-in speaker routing with current settings</string>
 
     <string name="night_alarm_action_ack">Acknowledge (ACK)</string>
     <string name="night_alarm_action_snooze">Snooze</string>
-    <string name="night_alarm_channel_critical_name">Night Alarms (Critical)</string>
-    <string name="night_alarm_channel_critical_desc">Ongoing critical night alarm when insulin delivery fails and BG rises</string>
-    <string name="night_alarm_channel_soft_name">Night Alarms (Soft)</string>
-    <string name="night_alarm_channel_soft_desc">Quiet notification when delivery issue occurs with calm BG</string>
-    <string name="night_alarm_soft_title">Night delivery warning</string>
-    <string name="night_alarm_critical_title">CRITICAL: Check insulin delivery!</string>
+    <string name="night_alarm_channel_critical_name">AIMI Backup Alerts (Critical Siren)</string>
+    <string name="night_alarm_channel_critical_desc">Ongoing notification inside the siren window when a fault meets escalation criteria</string>
+    <string name="night_alarm_channel_soft_name">AIMI Backup Alerts (Soft in Window)</string>
+    <string name="night_alarm_channel_soft_desc">In-window notification when a delivery issue occurs without escalation criteria</string>
+    <string name="night_alarm_channel_silent_name">AIMI Backup Alerts (Silent Outside Schedule)</string>
+    <string name="night_alarm_channel_silent_desc">Local silent notifications outside the siren window: no sound, vibration, or volume boost</string>
+    <string name="night_alarm_soft_title">AIMI backup: delivery warning</string>
+    <string name="night_alarm_silent_soft_title">AIMI backup (silent): warning</string>
+    <string name="night_alarm_silent_critical_title">AIMI backup (silent): CRITICAL — check delivery!</string>
+    <string name="night_alarm_critical_title">CRITICAL (AIMI backup): Check insulin delivery!</string>
 
     <string name="night_alarm_reason_failures">Consecutive delivery failures: %1$d</string>
     <string name="night_alarm_reason_partial">Partial SMB delivery (%1$s)</string>
     <string name="night_alarm_reason_timeout">No pump response for %1$d min</string>
     <string name="night_alarm_reason_res_floor">Reservoir below minimum floor (%1$s U)</string>
-    <string name="night_alarm_reason_res_forecast">Reservoir low for night (%1$s U &lt; need %2$s U)</string>
+    <string name="night_alarm_reason_res_forecast">Reservoir low by forecast (%1$s U &lt; need %2$s U)</string>
     <string name="night_alarm_reason_stale_cgm">CGM stale (%1$d min) during delivery issue</string>
     <string name="night_alarm_reason_bg_rising">BG high and rising</string>
     <string name="night_alarm_reason_bg_ceiling">BG above hard ceiling</string>
@@ -1109,7 +1116,15 @@
     <string name="night_alarm_perm_ok">Granted</string>
     <string name="night_alarm_perm_missing">Grant</string>
 
-    <string name="night_alarm_status_level">State: %1$s</string>
+    <string name="night_alarm_status_level">Severity: %1$s</string>
+    <string name="night_alarm_status_mode">Delivery mode: %1$s</string>
+    <string name="night_alarm_mode_none">no active alert</string>
+    <string name="night_alarm_mode_silent">silent local push (outside siren window)</string>
+    <string name="night_alarm_mode_soft">soft notification (inside siren window)</string>
+    <string name="night_alarm_mode_critical">critical siren</string>
+    <string name="night_alarm_status_muted">Temporarily muted (global Mute, not ACK)</string>
+    <string name="night_alarm_status_acked">Acknowledged (ACK)</string>
+    <string name="night_alarm_status_snoozed">Snoozed</string>
     <string name="night_alarm_status_failures">Consecutive failures: %1$d</string>
     <string name="night_alarm_status_last_resp">Last pump response: %1$s</string>
     <string name="night_alarm_status_reservoir">Reservoir: %1$s</string>
@@ -1138,7 +1153,7 @@
     <string name="sys_perm_summary_detail">Required %1$d/%2$d • Optional missing: %3$d</string>
 
     <string name="sys_perm_cat_pump">Pump &amp; Background</string>
-    <string name="sys_perm_cat_notifications">Notifications &amp; Night Alarm</string>
+    <string name="sys_perm_cat_notifications">Notifications &amp; Backup Siren</string>
     <string name="sys_perm_cat_optional">Optional AIMI Features</string>
 
     <string name="sys_perm_status_granted">Granted</string>
@@ -1158,7 +1173,7 @@
     <string name="sys_perm_bt_title">Bluetooth (Pump)</string>
     <string name="sys_perm_bt_desc">BLUETOOTH_CONNECT &amp; BLUETOOTH_SCAN on Android 12+, or Location on older versions</string>
     <string name="sys_perm_battery_title">Unrestricted battery</string>
-    <string name="sys_perm_battery_desc">Prevents Android from pausing the loop and night alarm ticker during sleep</string>
+    <string name="sys_perm_battery_desc">Prevents Android from pausing the loop and backup alerts ticker during sleep</string>
     <string name="sys_perm_exact_alarm_title">Exact alarms &amp; reminders</string>
     <string name="sys_perm_exact_alarm_desc">Required on Android 12+ for timely alarms and screen wake-ups</string>
     <string name="sys_perm_notifications_title">Notifications (POST_NOTIFICATIONS)</string>
@@ -1167,10 +1182,12 @@
     <string name="sys_perm_dnd_desc">Allows temporarily raising STREAM_ALARM over DND/silent mode and restoring it after ACK</string>
     <string name="sys_perm_fullscreen_title">Full-screen alarm intents</string>
     <string name="sys_perm_fullscreen_desc">Allows waking the screen for critical alarms on Android 14+</string>
-    <string name="sys_perm_ch_critical_title">Channel: Night Alarms (Critical)</string>
-    <string name="sys_perm_ch_critical_desc">Must remain enabled with HIGH importance for urgent night alerts</string>
-    <string name="sys_perm_ch_soft_title">Channel: Night Alarms (Soft)</string>
-    <string name="sys_perm_ch_soft_desc">Must remain enabled (DEFAULT importance) for quiet night warnings</string>
+    <string name="sys_perm_ch_critical_title">Channel: AIMI Backup Alerts (Critical)</string>
+    <string name="sys_perm_ch_critical_desc">Must remain enabled with HIGH importance for urgent alerts</string>
+    <string name="sys_perm_ch_soft_title">Channel: AIMI Backup Alerts (Soft)</string>
+    <string name="sys_perm_ch_soft_desc">Must remain enabled (DEFAULT importance) for in-window warnings</string>
+    <string name="sys_perm_ch_silent_title">Channel: AIMI Backup Alerts (Silent)</string>
+    <string name="sys_perm_ch_silent_desc">Must remain enabled (LOW importance, no sound or vibration) for quiet local pushes outside the siren window</string>
     <string name="sys_perm_ch_ai_title">Channel: AIMI AI Reports</string>
     <string name="sys_perm_ch_ai_desc">Must remain enabled (DEFAULT importance) for new AI report pushes</string>
     <string name="sys_perm_camera_title">Camera (Meal Advisor)</string>

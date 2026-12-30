@@ -29,6 +29,7 @@ class SystemPermissionEvaluatorTest {
         channelStates = mapOf(
             SystemPermissionEvaluator.CHANNEL_NIGHT_CRITICAL to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_HIGH),
             SystemPermissionEvaluator.CHANNEL_NIGHT_SOFT to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_DEFAULT),
+            SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_LOW),
             SystemPermissionEvaluator.CHANNEL_AI_REPORT to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_DEFAULT)
         )
     )
@@ -39,8 +40,8 @@ class SystemPermissionEvaluatorTest {
         assertTrue(summary.allRequiredGranted)
         assertEquals(0, summary.missingRequiredCount)
         assertEquals(0, summary.optionalMissingCount)
-        assertEquals(9, summary.requiredTotal)
-        assertEquals(9, summary.requiredGranted)
+        assertEquals(10, summary.requiredTotal)
+        assertEquals(10, summary.requiredGranted)
     }
 
     @Test
@@ -120,6 +121,7 @@ class SystemPermissionEvaluatorTest {
             channelStates = mapOf(
                 SystemPermissionEvaluator.CHANNEL_NIGHT_CRITICAL to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_DEFAULT),
                 SystemPermissionEvaluator.CHANNEL_NIGHT_SOFT to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_NONE),
+                SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_MIN),
                 SystemPermissionEvaluator.CHANNEL_AI_REPORT to ChannelSnapshot(exists = false, importance = 0)
             )
         )
@@ -129,8 +131,41 @@ class SystemPermissionEvaluatorTest {
         assertEquals(PermissionStatus.GRANTED, byKey[PermissionKey.POST_NOTIFICATIONS]?.status)
         assertEquals(PermissionStatus.CHANNEL_DEGRADED, byKey[PermissionKey.CHANNEL_NIGHT_CRITICAL]?.status)
         assertEquals(PermissionStatus.CHANNEL_DISABLED, byKey[PermissionKey.CHANNEL_NIGHT_SOFT]?.status)
+        assertEquals(PermissionStatus.CHANNEL_DEGRADED, byKey[PermissionKey.CHANNEL_NIGHT_SILENT]?.status)
         assertEquals(PermissionStatus.NOT_CREATED, byKey[PermissionKey.CHANNEL_AI_REPORT]?.status)
-        assertEquals(3, summary.missingRequiredCount)
+        assertEquals(4, summary.missingRequiredCount)
+    }
+
+    @Test
+    fun silentChannel_isGrantedAtLowImportance_andMissingWhenDisabledOrNotCreated() {
+        val ok = SystemPermissionEvaluator.evaluate(allGrantedInput(sdkInt = 35))
+        assertEquals(
+            PermissionStatus.GRANTED,
+            ok.items.first { it.key == PermissionKey.CHANNEL_NIGHT_SILENT }.status
+        )
+
+        val disabled = SystemPermissionEvaluator.evaluate(
+            allGrantedInput(sdkInt = 35).copy(
+                channelStates = allGrantedInput(sdkInt = 35).channelStates +
+                    (SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT to ChannelSnapshot(exists = true, importance = SystemPermissionEvaluator.IMPORTANCE_NONE))
+            )
+        )
+        assertEquals(
+            PermissionStatus.CHANNEL_DISABLED,
+            disabled.items.first { it.key == PermissionKey.CHANNEL_NIGHT_SILENT }.status
+        )
+        assertEquals(1, disabled.missingRequiredCount)
+
+        val missing = SystemPermissionEvaluator.evaluate(
+            allGrantedInput(sdkInt = 35).copy(
+                channelStates = allGrantedInput(sdkInt = 35).channelStates - SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT
+            )
+        )
+        assertEquals(
+            PermissionStatus.NOT_CREATED,
+            missing.items.first { it.key == PermissionKey.CHANNEL_NIGHT_SILENT }.status
+        )
+        assertEquals(1, missing.missingRequiredCount)
     }
 
     @Test

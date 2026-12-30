@@ -28,6 +28,7 @@ object SystemPermissionEvaluator {
 
     const val CHANNEL_NIGHT_CRITICAL = "night_alarm_critical"
     const val CHANNEL_NIGHT_SOFT = "night_alarm_soft"
+    const val CHANNEL_NIGHT_SILENT = "night_alarm_silent"
     const val CHANNEL_AI_REPORT = "aimi_ai_report"
 
     fun evaluate(input: SystemPermissionInput): SystemPermissionsSummary {
@@ -76,6 +77,15 @@ object SystemPermissionEvaluator {
                         required = true,
                         snapshot = input.channelStates[CHANNEL_NIGHT_SOFT],
                         minImportance = IMPORTANCE_DEFAULT
+                    )
+                )
+                add(
+                    evaluateChannelItem(
+                        key = PermissionKey.CHANNEL_NIGHT_SILENT,
+                        channelId = CHANNEL_NIGHT_SILENT,
+                        required = true,
+                        snapshot = input.channelStates[CHANNEL_NIGHT_SILENT],
+                        minImportance = IMPORTANCE_LOW
                     )
                 )
                 add(

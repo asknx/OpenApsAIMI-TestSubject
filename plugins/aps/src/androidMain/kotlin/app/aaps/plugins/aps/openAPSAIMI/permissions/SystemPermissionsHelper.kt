@@ -80,6 +80,21 @@ object SystemPermissionsHelper {
                 }
             )
         }
+        if (nm.getNotificationChannel(SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT,
+                    context.getString(R.string.night_alarm_channel_silent_name),
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = context.getString(R.string.night_alarm_channel_silent_desc)
+                    setSound(null, null)
+                    enableVibration(false)
+                    setShowBadge(true)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+                }
+            )
+        }
         if (nm.getNotificationChannel(SystemPermissionEvaluator.CHANNEL_AI_REPORT) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(
@@ -213,6 +228,7 @@ object SystemPermissionsHelper {
         val channelIds = listOf(
             SystemPermissionEvaluator.CHANNEL_NIGHT_CRITICAL,
             SystemPermissionEvaluator.CHANNEL_NIGHT_SOFT,
+            SystemPermissionEvaluator.CHANNEL_NIGHT_SILENT,
             SystemPermissionEvaluator.CHANNEL_AI_REPORT
         )
         val channelStates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {

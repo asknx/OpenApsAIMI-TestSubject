@@ -1,11 +1,10 @@
 package app.aaps.plugins.aps.openAPSAIMI.nightalarm
 
-import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
+import androidx.core.content.ContextCompat
 import app.aaps.core.interfaces.iob.GlucoseStatusProvider
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -17,6 +16,7 @@ import app.aaps.core.interfaces.rx.events.EventNewBG
 import app.aaps.core.interfaces.rx.events.EventPumpStatusChanged
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.plugins.aps.R
+import app.aaps.plugins.aps.nightalarm.AlarmDeliveryMode
 import app.aaps.plugins.aps.nightalarm.AlarmLevel
 import app.aaps.plugins.aps.nightalarm.DeliveryHealthSnapshot
 import app.aaps.plugins.aps.nightalarm.DeliveryHealthTracker
@@ -48,9 +48,13 @@ data class NightAlarmRuntimeState(
     val running: Boolean = false,
     val testPlaying: Boolean = false,
     val activeLevel: AlarmLevel = AlarmLevel.NONE,
+    val deliveryMode: AlarmDeliveryMode = AlarmDeliveryMode.NONE,
+    val sirenWindowActive: Boolean = false,
     val reasons: List<NightAlarmReason> = emptyList(),
     val isAcked: Boolean = false,
+    val isMuted: Boolean = false,
     val snoozedUntilMs: Long? = null,
+    val mutedUntilMs: Long? = null,
     val consecutiveFailures: Int = 0,
     val minutesSinceLastResponse: Double? = null,
     val reservoirUnits: Double? = null,
@@ -61,12 +65,22 @@ data class NightAlarmRuntimeState(
     val lastEvaluatedMs: Long = 0L
 )
 
+private data class NotificationSignature(
+    val deliveryMode: AlarmDeliveryMode,
+    val level: AlarmLevel,
+    val reasons: List<NightAlarmReason>,
+    val isMuted: Boolean,
+    val body: String
+)
+
 /**
- * Orchestrates software-level Night Alarm Policy & Escalation Engine:
+ * Orchestrates software-level AIMI Backup Alerts (formerly Night Alarm Policy & Escalation Engine):
  * - Listens to [EventDeliveryAttempt] from `LoopPlugin` (SMB + TBR + partial delivery blind spot).
  * - Listens to [EventPumpStatusChanged] for disconnect/timeout tracking (phone wall-clock time).
- * - Re-evaluates periodically every 60s and on every [EventNewBG].
- * - Drives [NightAlarmNotificationHelper] and [SpeakerAlarmPlayer] without touching `:pump:apex`.
+ * - Re-evaluates periodically every 60s, on every [EventNewBG], on time/timezone changes, and on settings save.
+ * - Evaluates detection 24/7 when enabled; routes audio via [SpeakerAlarmPlayer] only inside the
+ *   siren window (or when `ignoreWindow24x7` is enabled) and posts strictly silent local notifications
+ *   outside the window without touching `:pump:apex` or standard app alarm channels.
  */
 @SingleIn(AppScope::class)
 class NightAlarmEngine @Inject constructor(
@@ -85,6 +99,13 @@ class NightAlarmEngine @Inject constructor(
     private val tracker = DeliveryHealthTracker()
     private val policy = NightAlarmPolicy()
 
+    internal var clockMs: () -> Long = { System.currentTimeMillis() }
+    internal var localMinuteOfDayProvider: (Long) -> Int = { now ->
+        Calendar.getInstance().apply { timeInMillis = now }.let {
+            it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE)
+        }
+    }
+
     private val _state = MutableStateFlow(NightAlarmRuntimeState())
     val state: StateFlow<NightAlarmRuntimeState> = _state.asStateFlow()
 
@@ -94,6 +115,8 @@ class NightAlarmEngine @Inject constructor(
     private var running = false
     private var jobs = mutableListOf<Job>()
     private var receiverRegistered = false
+    private var timeReceiverRegistered = false
+    private var lastPostedNotifSignature: NotificationSignature? = null
 
     private val actionReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -105,42 +128,39 @@ class NightAlarmEngine @Inject constructor(
         }
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private val timeChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_TIME_CHANGED,
+                Intent.ACTION_TIMEZONE_CHANGED,
+                Intent.ACTION_DATE_CHANGED -> evaluateNow()
+            }
+        }
+    }
+
     fun start() {
         synchronized(lock) {
             if (running) return
             running = true
-            tracker.ensureStarted(System.currentTimeMillis())
+            generation++
+            lastEvaluationOrder = 0L
+            lastPostedNotifSignature = null
+            tracker.ensureStarted(clockMs())
         }
 
         registerActionReceiver()
+        registerTimeChangeReceiver()
 
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             rxBus.toFlow(EventDeliveryAttempt::class).collect { event ->
-                synchronized(lock) {
-                    tracker.recordDeliveryAttempt(event)
-                }
+                handleDeliveryAttempt(event)
                 evaluateSuspend()
             }
         }
 
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             rxBus.toFlow(EventPumpStatusChanged::class).collect { event ->
-                val now = System.currentTimeMillis()
-                synchronized(lock) {
-                    when (event.status) {
-                        EventPumpStatusChanged.Status.CONNECTED,
-                        EventPumpStatusChanged.Status.HANDSHAKING,
-                        EventPumpStatusChanged.Status.PERFORMING -> {
-                            tracker.recordPumpConnected(now)
-                            sampleReservoirLocked(now, connected = true)
-                        }
-                        EventPumpStatusChanged.Status.DISCONNECTED -> {
-                            tracker.recordPumpDisconnected(now, event.error)
-                        }
-                        else -> Unit
-                    }
-                }
+                handlePumpStatus(event.status, event.error, clockMs())
                 evaluateSuspend()
             }
         }
@@ -153,12 +173,8 @@ class NightAlarmEngine @Inject constructor(
 
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             rxBus.toFlow(EventMuteAllAlarms::class).collect {
-                val shouldAck = synchronized(lock) {
-                    (_state.value.activeLevel == AlarmLevel.CRITICAL_SIREN && !_state.value.isAcked) ||
-                        (speakerPlayer.isPlaying() && !speakerPlayer.isTestPlaying())
-                }
-                if (shouldAck) acknowledgeNow()
-                if (speakerPlayer.isTestPlaying()) stopTestAlarm()
+                handleMuteAllAlarms(clockMs())
+                evaluateSuspend()
             }
         }
 
@@ -177,10 +193,12 @@ class NightAlarmEngine @Inject constructor(
             if (!running) return
             running = false
             generation++
+            lastPostedNotifSignature = null
         }
         jobs.forEach { it.cancel() }
         jobs.clear()
         unregisterActionReceiver()
+        unregisterTimeChangeReceiver()
         speakerPlayer.stop()
         notificationHelper.cancelAll()
         _state.value = NightAlarmRuntimeState(running = false)
@@ -192,9 +210,61 @@ class NightAlarmEngine @Inject constructor(
         scope.launch { evaluateSuspend(token) }
     }
 
+    internal suspend fun evaluateOnce() {
+        evaluateSuspend()
+    }
+
+    internal fun handleDeliveryAttempt(event: EventDeliveryAttempt) {
+        synchronized(lock) {
+            tracker.recordDeliveryAttempt(event)
+        }
+    }
+
+    internal fun handlePumpStatus(
+        status: EventPumpStatusChanged.Status,
+        error: String,
+        nowMs: Long
+    ) {
+        synchronized(lock) {
+            when (status) {
+                EventPumpStatusChanged.Status.CONNECTED,
+                EventPumpStatusChanged.Status.HANDSHAKING,
+                EventPumpStatusChanged.Status.PERFORMING -> {
+                    tracker.recordPumpConnected(nowMs)
+                    sampleReservoirLocked(nowMs, connected = true)
+                }
+                EventPumpStatusChanged.Status.DISCONNECTED -> {
+                    tracker.recordPumpDisconnected(nowMs, error)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /**
+     * Handles global Mute (`EventMuteAllAlarms`) as temporary silence — NEVER as explicit ACK.
+     */
+    internal fun handleMuteAllAlarms(nowMs: Long) {
+        val config = AimiNightAlarmKeys.loadConfig(preferences)
+        var shouldStopTest = false
+        synchronized(lock) {
+            val activeUnacked = _state.value.activeLevel != AlarmLevel.NONE && !_state.value.isAcked
+            val realPlaying = speakerPlayer.isPlaying() && !speakerPlayer.isTestPlaying()
+            if (activeUnacked || realPlaying) {
+                policy.mute(nowMs, config)
+                speakerPlayer.stopReal()
+            }
+            if (speakerPlayer.isTestPlaying()) {
+                shouldStopTest = true
+            }
+        }
+        if (shouldStopTest) stopTestAlarm()
+        aapsLogger.info(LTag.NOTIFICATION, "NightAlarmEngine: global Mute received (temporary silence, not ACK)")
+    }
+
     private suspend fun evaluateSuspend(token: Long = synchronized(lock) { generation }) {
         val order = evaluationOrder.incrementAndGet()
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val config = AimiNightAlarmKeys.loadConfig(preferences)
         val pump = try { activePlugin.activePump } catch (_: Exception) { null }
         val connected = try { pump?.isConnected() == true } catch (_: Exception) { false }
@@ -209,8 +279,7 @@ class NightAlarmEngine @Inject constructor(
             sampleReservoirLocked(now, connected = connected)
             snapshot = tracker.snapshot(now)
 
-            val cal = Calendar.getInstance().apply { timeInMillis = now }
-            val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            val minuteOfDay = localMinuteOfDayProvider(now)
 
             decision = policy.evaluate(
                 config = config,
@@ -224,29 +293,29 @@ class NightAlarmEngine @Inject constructor(
                     expectedHourlyInsulinUnits = hourlyBasal
                 )
             )
-            applyDecisionLocked(now, config, decision, snapshot)
+            applyDecisionLocked(config, decision, snapshot)
             publishState(now, decision, snapshot)
         }
     }
 
     fun acknowledgeNow() {
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         synchronized(lock) {
             policy.acknowledge(now)
-            speakerPlayer.stop()
-            notificationHelper.cancelCritical()
+            speakerPlayer.stopReal()
+            cancelAlertNotificationsLocked()
         }
         aapsLogger.info(LTag.NOTIFICATION, "NightAlarmEngine: user ACK received")
         evaluateNow()
     }
 
     fun snoozeNow() {
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val config = AimiNightAlarmKeys.loadConfig(preferences)
         synchronized(lock) {
             policy.snooze(now, config)
-            speakerPlayer.stop()
-            notificationHelper.cancelCritical()
+            speakerPlayer.stopReal()
+            cancelAlertNotificationsLocked()
         }
         aapsLogger.info(LTag.NOTIFICATION, "NightAlarmEngine: snoozed for ${config.snoozeDurationMinutes} min")
         evaluateNow()
@@ -302,43 +371,127 @@ class NightAlarmEngine @Inject constructor(
     }
 
     private fun applyDecisionLocked(
-        nowMs: Long,
         config: NightAlarmConfig,
         decision: NightAlarmDecision,
         snapshot: DeliveryHealthSnapshot
     ) {
-        when (decision.level) {
-            AlarmLevel.NONE -> {
+        when (decision.deliveryMode) {
+            AlarmDeliveryMode.NONE -> {
+                speakerPlayer.stopReal()
+                cancelAlertNotificationsLocked()
+            }
+            AlarmDeliveryMode.SILENT_BACKUP_PUSH -> {
+                // Outside siren window (and ignoreWindow24x7 == false):
+                // ALWAYS stop only our real siren (restoring volume) and NEVER call start() or markRang().
                 speakerPlayer.stopReal()
                 notificationHelper.cancelCritical()
                 notificationHelper.cancelSoft()
+                if (decision.shouldShowNotification) {
+                    val isCritical = decision.level == AlarmLevel.CRITICAL_SIREN
+                    val title = context.getString(
+                        if (isCritical) R.string.night_alarm_silent_critical_title
+                        else R.string.night_alarm_silent_soft_title
+                    )
+                    val body = buildNotificationBody(decision, snapshot)
+                    postIfChangedLocked(
+                        NotificationSignature(decision.deliveryMode, decision.level, decision.allReasons, decision.isMuted, body)
+                    ) {
+                        notificationHelper.showSilentBackupNotification(
+                            title = title,
+                            body = body,
+                            showActions = isCritical
+                        )
+                    }
+                } else {
+                    notificationHelper.cancelSilent()
+                    lastPostedNotifSignature = null
+                }
             }
-            AlarmLevel.SOFT_PUSH -> {
+            AlarmDeliveryMode.SOFT_PUSH -> {
                 speakerPlayer.stopReal()
                 notificationHelper.cancelCritical()
-                notificationHelper.showSoftNotification(
-                    title = context.getString(R.string.night_alarm_soft_title),
-                    body = formatReasonBody(decision, snapshot)
-                )
+                notificationHelper.cancelSilent()
+                if (decision.shouldShowNotification) {
+                    val body = buildNotificationBody(decision, snapshot)
+                    postIfChangedLocked(
+                        NotificationSignature(decision.deliveryMode, decision.level, decision.allReasons, decision.isMuted, body)
+                    ) {
+                        notificationHelper.showSoftNotification(
+                            title = context.getString(R.string.night_alarm_soft_title),
+                            body = body
+                        )
+                    }
+                } else {
+                    notificationHelper.cancelSoft()
+                    lastPostedNotifSignature = null
+                }
             }
-            AlarmLevel.CRITICAL_SIREN -> {
+            AlarmDeliveryMode.CRITICAL_SIREN -> {
                 notificationHelper.cancelSoft()
+                notificationHelper.cancelSilent()
                 if (decision.shouldRingNow) {
                     val token = generation
+                    val body = buildNotificationBody(decision, snapshot)
                     notificationHelper.showCriticalNotification(
                         title = context.getString(R.string.night_alarm_critical_title),
-                        body = formatReasonBody(decision, snapshot)
+                        body = body
+                    )
+                    lastPostedNotifSignature = NotificationSignature(
+                        decision.deliveryMode, decision.level, decision.allReasons, decision.isMuted, body
                     )
                     speakerPlayer.start(config) {
                         synchronized(lock) {
-                            if (running && generation == token) policy.markRang(System.currentTimeMillis())
+                            if (
+                                running &&
+                                generation == token &&
+                                _state.value.deliveryMode == AlarmDeliveryMode.CRITICAL_SIREN
+                            ) {
+                                policy.markRang(clockMs())
+                            }
                         }
                     }
                 } else if (decision.isAcked || decision.snoozedUntilMs != null) {
                     speakerPlayer.stopReal()
                     notificationHelper.cancelCritical()
+                    lastPostedNotifSignature = null
+                } else {
+                    if (decision.isMuted) {
+                        speakerPlayer.stopReal()
+                    }
+                    val body = buildNotificationBody(decision, snapshot)
+                    postIfChangedLocked(
+                        NotificationSignature(decision.deliveryMode, decision.level, decision.allReasons, decision.isMuted, body)
+                    ) {
+                        notificationHelper.showCriticalNotification(
+                            title = context.getString(R.string.night_alarm_critical_title),
+                            body = body
+                        )
+                    }
                 }
             }
+        }
+    }
+
+    private fun cancelAlertNotificationsLocked() {
+        notificationHelper.cancelCritical()
+        notificationHelper.cancelSoft()
+        notificationHelper.cancelSilent()
+        lastPostedNotifSignature = null
+    }
+
+    private fun postIfChangedLocked(signature: NotificationSignature, post: () -> Unit) {
+        if (lastPostedNotifSignature == signature) return
+        lastPostedNotifSignature = signature
+        post()
+    }
+
+    private fun buildNotificationBody(decision: NightAlarmDecision, snapshot: DeliveryHealthSnapshot): String {
+        val base = formatReasonBody(decision, snapshot)
+        return if (decision.isMuted) {
+            val mutedNote = context.getString(R.string.night_alarm_status_muted)
+            if (base.isBlank()) mutedNote else "$base\n$mutedNote"
+        } else {
+            base
         }
     }
 
@@ -379,9 +532,13 @@ class NightAlarmEngine @Inject constructor(
             running = running,
             testPlaying = speakerPlayer.isTestPlaying(),
             activeLevel = decision.level,
+            deliveryMode = decision.deliveryMode,
+            sirenWindowActive = decision.sirenWindowActive,
             reasons = decision.allReasons,
             isAcked = decision.isAcked,
+            isMuted = decision.isMuted,
             snoozedUntilMs = decision.snoozedUntilMs,
+            mutedUntilMs = decision.mutedUntilMs,
             consecutiveFailures = snapshot.consecutiveFailures,
             minutesSinceLastResponse = snapshot.minutesSinceLastResponse,
             reservoirUnits = snapshot.reservoirUnits,
@@ -393,29 +550,74 @@ class NightAlarmEngine @Inject constructor(
         )
     }
 
-    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun registerActionReceiver() {
-        if (receiverRegistered) return
+        val shouldRegister = synchronized(lock) {
+            if (receiverRegistered) false else {
+                receiverRegistered = true
+                true
+            }
+        }
+        if (!shouldRegister) return
         val filter = IntentFilter().apply {
             addAction(NightAlarmNotificationHelper.ACTION_ACK)
             addAction(NightAlarmNotificationHelper.ACTION_SNOOZE)
             addAction(NightAlarmNotificationHelper.ACTION_STOP_TEST)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(actionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            context.registerReceiver(actionReceiver, filter)
+        try {
+            ContextCompat.registerReceiver(context, actionReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (e: Exception) {
+            synchronized(lock) { receiverRegistered = false }
+            aapsLogger.warn(LTag.NOTIFICATION, "NightAlarmEngine: failed to register actionReceiver: ${e.message}")
         }
-        receiverRegistered = true
     }
 
     private fun unregisterActionReceiver() {
-        if (!receiverRegistered) return
+        val shouldUnregister = synchronized(lock) {
+            if (!receiverRegistered) false else {
+                receiverRegistered = false
+                true
+            }
+        }
+        if (!shouldUnregister) return
         try {
             context.unregisterReceiver(actionReceiver)
         } catch (_: Exception) {
         }
-        receiverRegistered = false
+    }
+
+    private fun registerTimeChangeReceiver() {
+        val shouldRegister = synchronized(lock) {
+            if (timeReceiverRegistered) false else {
+                timeReceiverRegistered = true
+                true
+            }
+        }
+        if (!shouldRegister) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_DATE_CHANGED)
+        }
+        try {
+            ContextCompat.registerReceiver(context, timeChangeReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (e: Exception) {
+            synchronized(lock) { timeReceiverRegistered = false }
+            aapsLogger.warn(LTag.NOTIFICATION, "NightAlarmEngine: failed to register timeChangeReceiver: ${e.message}")
+        }
+    }
+
+    private fun unregisterTimeChangeReceiver() {
+        val shouldUnregister = synchronized(lock) {
+            if (!timeReceiverRegistered) false else {
+                timeReceiverRegistered = false
+                true
+            }
+        }
+        if (!shouldUnregister) return
+        try {
+            context.unregisterReceiver(timeChangeReceiver)
+        } catch (_: Exception) {
+        }
     }
 
     companion object {

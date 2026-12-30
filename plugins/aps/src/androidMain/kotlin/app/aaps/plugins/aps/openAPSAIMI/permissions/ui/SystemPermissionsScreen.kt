@@ -315,6 +315,8 @@ private fun itemTexts(item: SystemPermissionItem): Pair<String, String> {
             stringResource(R.string.sys_perm_ch_critical_title) to stringResource(R.string.sys_perm_ch_critical_desc)
         PermissionKey.CHANNEL_NIGHT_SOFT ->
             stringResource(R.string.sys_perm_ch_soft_title) to stringResource(R.string.sys_perm_ch_soft_desc)
+        PermissionKey.CHANNEL_NIGHT_SILENT ->
+            stringResource(R.string.sys_perm_ch_silent_title) to stringResource(R.string.sys_perm_ch_silent_desc)
         PermissionKey.CHANNEL_AI_REPORT ->
             stringResource(R.string.sys_perm_ch_ai_title) to stringResource(R.string.sys_perm_ch_ai_desc)
         PermissionKey.CAMERA ->
