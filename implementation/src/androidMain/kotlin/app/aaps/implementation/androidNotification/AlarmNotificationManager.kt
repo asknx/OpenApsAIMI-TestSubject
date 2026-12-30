@@ -320,19 +320,11 @@ class AlarmNotificationManager(
 
         // Mute action so the user can silence the looping alarm straight from the lock-screen
         // notification when ErrorActivity isn't in the foreground (see AlarmMuteReceiver).
-        val mutePendingIntent = PendingIntent.getBroadcast(
-            context, MUTE_REQUEST_CODE,
-            Intent(context, AlarmMuteReceiver::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val mutePendingIntent = mutePendingIntent(MUTE_REQUEST_CODE, swiped = false)
         // Since Android 14 the user can swipe away even an ongoing notification (not on the lock
         // screen). A swipe works like Mute. Before, the looping sound went on with nothing left on
         // screen to stop it, and only a force stop of AAPS ended it (#5338).
-        val swipePendingIntent = PendingIntent.getBroadcast(
-            context, SWIPE_REQUEST_CODE,
-            Intent(context, AlarmMuteReceiver::class.java).putExtra(AlarmMuteReceiver.EXTRA_SWIPED, true),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val swipePendingIntent = mutePendingIntent(SWIPE_REQUEST_CODE, swiped = true)
 
         val notification = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(iconsProvider.getNotificationIcon())
@@ -464,6 +456,8 @@ class AlarmNotificationManager(
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(notificationHolderProvider().openAppIntent())
+            .setDeleteIntent(mutePendingIntent(SWIPE_REQUEST_CODE, swiped = true))
+            .addAction(0, rh.gs(app.aaps.core.ui.R.string.mute), mutePendingIntent(MUTE_REQUEST_CODE, swiped = false))
 
         val systemId = SOUND_ID_OFFSET + notificationKey
         try {
@@ -530,6 +524,19 @@ class AlarmNotificationManager(
         // This is the only path Mute on the notification, the Wear snooze and onTerminate all reach,
         // and none of them silenced the loop before (issue #5133).
         alarmSoundPlayer.stop(AlarmSoundPlayer.OWNER_FULLSCREEN)
+        alarmSoundPlayer.stop(AlarmSoundPlayer.OWNER_INTERNAL)
         aapsLogger.debug(LTag.NOTIFICATION, "Cancelled all AAPS alarm notifications")
+    }
+
+    private fun mutePendingIntent(requestCode: Int, swiped: Boolean): PendingIntent {
+        val intent = Intent(context, AlarmMuteReceiver::class.java)
+            .setPackage(context.packageName)
+        if (swiped) intent.putExtra(AlarmMuteReceiver.EXTRA_SWIPED, true)
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
     }
 }

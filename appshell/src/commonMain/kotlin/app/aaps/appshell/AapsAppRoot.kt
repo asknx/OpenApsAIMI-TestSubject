@@ -17,8 +17,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +39,8 @@ import app.aaps.core.interfaces.clientcontrol.ActionProgress
 import app.aaps.core.interfaces.clientcontrol.ClientControlActionDispatcher
 import app.aaps.core.interfaces.configuration.Config
 import app.aaps.core.interfaces.configuration.InitProgress
+import app.aaps.core.interfaces.notifications.NotificationLevel
+import app.aaps.core.interfaces.notifications.NotificationManager
 import app.aaps.core.interfaces.profile.ProfileUtil
 import app.aaps.core.interfaces.protection.ExportPasswordDataStore
 import app.aaps.core.interfaces.protection.PasswordCheck
@@ -121,6 +126,8 @@ fun AapsAppRoot(
     bolusProgressData: BolusProgressData,
     commandQueue: CommandQueue,
     pumpCommunicationStatus: PumpCommunicationStatus,
+    notificationManager: NotificationManager? = null,
+    onMuteAllAlarms: (() -> Unit)? = null,
     appIcon: @Composable (Modifier) -> Unit,
     splashLogo: @Composable (Modifier) -> Unit,
     onNavControllerReady: (NavHostController) -> Unit,
@@ -238,13 +245,53 @@ fun AapsAppRoot(
                         onDismiss = { bolusProgressData.clear() }
                     )
 
+                    val activeNotifications = notificationManager
+                        ?.notifications
+                        ?.collectAsStateWithLifecycle()
+                        ?.value
+                        .orEmpty()
+                    val activeAudibleAlarm = activeNotifications.firstOrNull {
+                        it.level == NotificationLevel.URGENT && it.sound != null
+                    }
+                    val hasActiveAlarm = activeAudibleAlarm != null
+                    val muteAllHandler = onMuteAllAlarms ?: notificationManager?.let { nm -> { nm.muteAllAlarms() } }
+
+                    // Fallback explicit Mute banner when an audible alarm is active without a visible snackbar.
+                    if (hasActiveAlarm && rootSnackbarHostState.currentSnackbarData == null && muteAllHandler != null) {
+                        Snackbar(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            action = {
+                                TextButton(onClick = muteAllHandler) {
+                                    Text(
+                                        text = stringResource(CoreUiStrings.mute),
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = activeAudibleAlarm.text.ifBlank { stringResource(CoreUiStrings.urgent_alarm) },
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 2
+                            )
+                        }
+                    }
+
                     // Root-level snackbar host — subscribes to EventShowSnackbar
                     // and is the single visible SnackbarHost across every screen.
                     GlobalSnackbarHost(
                         rxBus = rxBus,
                         snackbarHostPresence = snackbarHostPresence,
                         hostState = rootSnackbarHostState,
-                        modifier = Modifier.align(Alignment.BottomCenter)
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        hasActiveAlarm = hasActiveAlarm,
+                        onDismissAlarm = notificationManager?.let { nm -> { id -> nm.dismiss(id) } },
+                        onMuteAllAlarms = muteAllHandler
                     )
 
                     // Root-level dialog host — subscribes to EventShowDialog and

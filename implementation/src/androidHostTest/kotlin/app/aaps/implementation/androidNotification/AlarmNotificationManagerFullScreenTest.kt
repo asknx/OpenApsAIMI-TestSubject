@@ -134,4 +134,43 @@ class AlarmNotificationManagerFullScreenTest {
 
         assertThat(sut.unansweredAlarmIntent()).isNull()
     }
+
+    @Test
+    fun fullScreenMuteAndSwipeIntentsHaveExplicitPackage() {
+        sut().postFullScreenAlarm(status = "Check BG", title = "AAPS", sound = AlarmSound.ALARM)
+
+        val muteIntent = shadowOf(checkNotNull(postedNotification().actions.single().actionIntent)).savedIntent
+        val swipeIntent = shadowOf(checkNotNull(postedNotification().deleteIntent)).savedIntent
+        assertThat(muteIntent.`package`).isEqualTo(context.packageName)
+        assertThat(swipeIntent.`package`).isEqualTo(context.packageName)
+    }
+
+    @Test
+    fun silentAlarmNotificationHasMuteActionAndSwipeDeleteIntentWithExplicitPackage() {
+        val key = 81
+        sut().postSilentAlarmNotification(
+            notificationKey = key,
+            title = "Urgent alarm",
+            body = "Current basal value out of range",
+            urgent = true
+        )
+
+        val posted = checkNotNull(
+            shadowOf(context.getSystemService(NotificationManager::class.java))
+                .getNotification(AlarmNotificationManager.SOUND_ID_OFFSET + key)
+        )
+        assertThat(posted.actions).hasLength(1)
+
+        val mute = shadowOf(checkNotNull(posted.actions.single().actionIntent))
+        assertThat(mute.isBroadcast).isTrue()
+        assertThat(mute.savedIntent.component?.className).isEqualTo(AlarmMuteReceiver::class.java.name)
+        assertThat(mute.savedIntent.`package`).isEqualTo(context.packageName)
+        assertThat(mute.savedIntent.getBooleanExtra(AlarmMuteReceiver.EXTRA_SWIPED, false)).isFalse()
+
+        val swipe = shadowOf(checkNotNull(posted.deleteIntent))
+        assertThat(swipe.isBroadcast).isTrue()
+        assertThat(swipe.savedIntent.component?.className).isEqualTo(AlarmMuteReceiver::class.java.name)
+        assertThat(swipe.savedIntent.`package`).isEqualTo(context.packageName)
+        assertThat(swipe.savedIntent.getBooleanExtra(AlarmMuteReceiver.EXTRA_SWIPED, false)).isTrue()
+    }
 }

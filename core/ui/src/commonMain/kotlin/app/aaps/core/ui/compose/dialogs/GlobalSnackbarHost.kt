@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.EventShowSnackbar
 import app.aaps.core.interfaces.ui.SnackbarHostPresence
@@ -62,7 +63,10 @@ fun GlobalSnackbarHost(
     rxBus: RxBus,
     snackbarHostPresence: SnackbarHostPresence,
     hostState: SnackbarHostState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasActiveAlarm: Boolean = false,
+    onDismissAlarm: ((NotificationId) -> Unit)? = null,
+    onMuteAllAlarms: (() -> Unit)? = null
 ) {
     val colors = AapsTheme.snackbarColors
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -92,7 +96,13 @@ fun GlobalSnackbarHost(
                         // time in the order they were asked for. So each one waits in its own coroutine.
                         launch {
                             try {
-                                hostState.showSnackbar(BusSnackbarVisuals(message = event.message, type = event.type))
+                                hostState.showSnackbar(
+                                    BusSnackbarVisuals(
+                                        message = event.message,
+                                        type = event.type,
+                                        alarmNotificationId = event.alarmNotificationId
+                                    )
+                                )
                             } finally {
                                 queued.remove(key)
                             }
@@ -108,15 +118,37 @@ fun GlobalSnackbarHost(
         modifier = modifier.navigationBarsPadding()
     ) { snackbarData ->
         val visuals = snackbarData.visuals
-        val type = (visuals as? BusSnackbarVisuals)?.type
+        val busVisuals = visuals as? BusSnackbarVisuals
+        val type = busVisuals?.type
+        val alarmId = busVisuals?.alarmNotificationId
         val (containerColor, contentColor, icon) = resolveBusStyle(type, colors)
         val severity = severityDescription(type)
 
         Snackbar(
             containerColor = containerColor,
             contentColor = contentColor,
+            action = if ((alarmId != null || hasActiveAlarm) && onMuteAllAlarms != null) {
+                {
+                    TextButton(
+                        onClick = {
+                            onMuteAllAlarms()
+                            hostState.currentSnackbarData?.dismiss()
+                        }
+                    ) {
+                        Text(
+                            text = stringResource(CoreUiStrings.mute),
+                            color = contentColor
+                        )
+                    }
+                }
+            } else null,
             dismissAction = {
-                TextButton(onClick = { hostState.currentSnackbarData?.dismiss() }) {
+                TextButton(
+                    onClick = {
+                        hostState.currentSnackbarData?.dismiss()
+                        if (alarmId != null) onDismissAlarm?.invoke(alarmId)
+                    }
+                ) {
                     Text(
                         text = stringResource(CoreUiStrings.dismiss),
                         color = contentColor
@@ -152,6 +184,7 @@ fun GlobalSnackbarHost(
 private class BusSnackbarVisuals(
     override val message: String,
     val type: EventShowSnackbar.Type,
+    val alarmNotificationId: NotificationId? = null,
     override val withDismissAction: Boolean = true,
     override val actionLabel: String? = null
 ) : SnackbarVisuals {

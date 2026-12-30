@@ -5,6 +5,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.aaps.core.interfaces.notifications.NotificationId
 import app.aaps.core.interfaces.rx.bus.RxBus
 import app.aaps.core.interfaces.rx.events.Event
 import app.aaps.core.interfaces.rx.events.EventShowSnackbar
@@ -115,11 +117,78 @@ class GlobalSnackbarHostTest {
         compose.onNodeWithText("Second").assertIsDisplayed()
     }
 
-    private fun setHostContent(hostState: SnackbarHostState = SnackbarHostState()) {
+    @Test
+    fun dismissingOrdinarySnackbar_doesNotDismissAlarmOrMute() {
+        var dismissedAlarm: NotificationId? = null
+        var mutedAll = false
+        setHostContent(
+            onDismissAlarm = { dismissedAlarm = it },
+            onMuteAllAlarms = { mutedAll = true }
+        )
+        compose.waitForIdle()
+
+        rxBus.send(EventShowSnackbar(message = "Saved", type = EventShowSnackbar.Type.Info))
+        compose.waitForIdle()
+        compose.onNodeWithText("Dismiss").performClick()
+        compose.waitForIdle()
+
+        assertThat(dismissedAlarm).isNull()
+        assertThat(mutedAll).isFalse()
+    }
+
+    @Test
+    fun dismissingAlarmSnackbar_callsOnDismissAlarmAndMuteCallsOnMuteAll() {
+        var dismissedAlarm: NotificationId? = null
+        var mutedAll = false
+        setHostContent(
+            onDismissAlarm = { dismissedAlarm = it },
+            onMuteAllAlarms = { mutedAll = true }
+        )
+        compose.waitForIdle()
+
+        rxBus.send(
+            EventShowSnackbar(
+                message = "Current basal value out of range",
+                type = EventShowSnackbar.Type.Warning,
+                alarmNotificationId = NotificationId.TOAST_ALARM
+            )
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Dismiss").performClick()
+        compose.waitForIdle()
+        assertThat(dismissedAlarm).isEqualTo(NotificationId.TOAST_ALARM)
+        assertThat(mutedAll).isFalse()
+
+        rxBus.send(
+            EventShowSnackbar(
+                message = "Current basal value out of range",
+                type = EventShowSnackbar.Type.Warning,
+                alarmNotificationId = NotificationId.TOAST_ALARM
+            )
+        )
+        compose.waitForIdle()
+        compose.onNodeWithText("Mute").performClick()
+        compose.waitForIdle()
+        assertThat(mutedAll).isTrue()
+    }
+
+    private fun setHostContent(
+        hostState: SnackbarHostState = SnackbarHostState(),
+        hasActiveAlarm: Boolean = false,
+        onDismissAlarm: ((NotificationId) -> Unit)? = null,
+        onMuteAllAlarms: (() -> Unit)? = null
+    ) {
         compose.setContent {
             CompositionLocalProvider(LocalPreferences provides preferences) {
                 AapsTheme {
-                    GlobalSnackbarHost(rxBus, presence, hostState = hostState)
+                    GlobalSnackbarHost(
+                        rxBus = rxBus,
+                        snackbarHostPresence = presence,
+                        hostState = hostState,
+                        hasActiveAlarm = hasActiveAlarm,
+                        onDismissAlarm = onDismissAlarm,
+                        onMuteAllAlarms = onMuteAllAlarms
+                    )
                 }
             }
         }

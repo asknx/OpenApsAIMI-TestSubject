@@ -262,4 +262,26 @@ class HardLimitsImplTest : TestBase() {
         val result = hardLimits.verifyHardLimits(-1000000.0, app.aaps.core.interfaces.R.string.bolus, 0.0, 10.0)
         assertThat(result).isEqualTo(0.0)
     }
+
+    @Test
+    fun `repeated out of range check still clamps and returns false but suppresses repeat sound within cooldown`() {
+        whenever(rh.gs(any<app.aaps.core.keys.interfaces.TextRef>())).thenReturn("Current basal value")
+        whenever(rh.gs(any<app.aaps.core.keys.interfaces.TextRef>(), any<Double>(), any<Double>())).thenReturn("0.00 limited to 0.01")
+        whenever(dateUtil.now()).thenReturn(1_000_000L)
+
+        assertThat(hardLimits.checkHardLimits(0.0, app.aaps.core.ui.CoreUiStrings.current_basal_value, 0.01, 10.0)).isFalse()
+        assertThat(hardLimits.verifyHardLimits(0.0, app.aaps.core.ui.CoreUiStrings.current_basal_value, 0.01, 10.0)).isEqualTo(0.01)
+
+        // Still inside 5-minute cooldown: clamped & false, no second sound post.
+        whenever(dateUtil.now()).thenReturn(1_000_000L + 60_000L)
+        assertThat(hardLimits.checkHardLimits(0.0, app.aaps.core.ui.CoreUiStrings.current_basal_value, 0.01, 10.0)).isFalse()
+        verify(notificationManager, org.mockito.kotlin.times(1))
+            .post(any<NotificationId>(), any<String>(), any<NotificationLevel>(), any<Int>(), anyOrNull(), any<List<NotificationAction>>(), anyOrNull())
+
+        // After 5-minute cooldown expires: posts sound alarm again.
+        whenever(dateUtil.now()).thenReturn(1_000_000L + HardLimitsImpl.SOUND_ALERT_COOLDOWN_MS + 1L)
+        assertThat(hardLimits.checkHardLimits(0.0, app.aaps.core.ui.CoreUiStrings.current_basal_value, 0.01, 10.0)).isFalse()
+        verify(notificationManager, org.mockito.kotlin.times(2))
+            .post(any<NotificationId>(), any<String>(), any<NotificationLevel>(), any<Int>(), anyOrNull(), any<List<NotificationAction>>(), anyOrNull())
+    }
 }

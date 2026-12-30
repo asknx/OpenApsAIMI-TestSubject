@@ -4,6 +4,8 @@ import app.aaps.core.data.model.TE
 import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ue.ValueWithUnit
+import app.aaps.core.interfaces.concurrent.AapsLock
+import app.aaps.core.interfaces.concurrent.withLock
 import app.aaps.core.interfaces.db.PersistenceLayer
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.notifications.AlarmSound
@@ -41,6 +43,13 @@ class HardLimitsImpl(
     private val rxBus: RxBus,
     private val appScope: CoroutineScope
 ) : HardLimits {
+
+    companion object {
+        const val SOUND_ALERT_COOLDOWN_MS = 5 * 60_000L
+    }
+
+    private val soundCooldownLock = AapsLock()
+    private val lastSoundAlertMs = mutableMapOf<String, Long>()
 
     private fun loadAge(): HardLimits.AgeType {
         // Read the preference and build the value list once. This runs on every limit lookup, so it
@@ -95,10 +104,28 @@ class HardLimitsImpl(
                     listValues = listOf(ValueWithUnit.TEType(TE.Type.ANNOUNCEMENT))
                 )
             }
-            rxBus.send(EventShowSnackbar(msg, EventShowSnackbar.Type.Warning))
-            notificationManager.post(NotificationId.TOAST_ALARM, msg, sound = AlarmSound.ERROR)
+            rxBus.send(
+                EventShowSnackbar(
+                    message = msg,
+                    type = EventShowSnackbar.Type.Warning,
+                    key = msg,
+                    alarmNotificationId = NotificationId.TOAST_ALARM
+                )
+            )
+            if (shouldPostSoundAlert(msg, dateUtil.now())) {
+                notificationManager.post(NotificationId.TOAST_ALARM, msg, sound = AlarmSound.ERROR)
+            }
         }
         return newValue
+    }
+
+    private fun shouldPostSoundAlert(key: String, nowMs: Long): Boolean = soundCooldownLock.withLock {
+        val last = lastSoundAlertMs[key]
+        if (last != null && (nowMs - last) in 0 until SOUND_ALERT_COOLDOWN_MS) {
+            return@withLock false
+        }
+        lastSoundAlertMs[key] = nowMs
+        true
     }
 
     override fun ageEntries() = arrayOf<CharSequence>(

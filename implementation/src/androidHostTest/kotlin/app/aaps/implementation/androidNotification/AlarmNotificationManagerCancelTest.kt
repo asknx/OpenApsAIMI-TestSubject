@@ -45,12 +45,13 @@ class AlarmNotificationManagerCancelTest {
         )
     }
 
-    /** The point of the fix: the sound stops, not just the notification. */
+    /** The point of the fix: both full-screen and internal looping audio stop, not just the notification. */
     @Test
     fun cancellingTheAlarmStopsTheFullScreenAudio() {
         sut().cancelAlarm()
 
         verify(alarmSoundPlayer).stop(AlarmSoundPlayer.OWNER_FULLSCREEN)
+        verify(alarmSoundPlayer).stop(AlarmSoundPlayer.OWNER_INTERNAL)
     }
 
     @Test

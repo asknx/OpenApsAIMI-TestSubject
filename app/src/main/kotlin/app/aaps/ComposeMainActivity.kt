@@ -70,6 +70,7 @@ import app.aaps.core.interfaces.pump.BolusProgressData
 import app.aaps.core.interfaces.queue.CommandQueue
 import app.aaps.core.interfaces.resources.ResourceHelper
 import app.aaps.core.interfaces.rx.bus.RxBus
+import app.aaps.core.interfaces.rx.events.EventMuteAllAlarms
 import app.aaps.core.interfaces.rx.events.EventShowDialog
 import app.aaps.core.interfaces.source.DexcomBoyda
 import app.aaps.core.interfaces.sync.NsClient
@@ -336,6 +337,11 @@ class ComposeMainActivity : MetroAppCompatActivity() {
             bolusProgressData = bolusProgressData,
             commandQueue = commandQueue,
             pumpCommunicationStatus = pumpCommunicationStatus,
+            notificationManager = notificationManager,
+            onMuteAllAlarms = {
+                uiInteraction.stopAlarm("Manual UI mute")
+                rxBus.send(EventMuteAllAlarms("Manual UI mute"))
+            },
             // The two per-build bitmaps the shared root cannot paint itself.
             appIcon = { modifier -> Image(painterResource(iconsProvider.getIcon()), null, modifier) },
             splashLogo = { modifier -> Image(painterResource(CoreUiR.drawable.splash_logo), null, modifier) },

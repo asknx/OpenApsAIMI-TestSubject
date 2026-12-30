@@ -12,6 +12,7 @@ import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.plugin.ActivePlugin
 import app.aaps.core.interfaces.profile.ProfileFunction
 import app.aaps.core.interfaces.rx.bus.RxBus
+import app.aaps.core.interfaces.rx.events.EventMuteAllAlarms
 import app.aaps.core.interfaces.rx.events.EventNewBG
 import app.aaps.core.interfaces.rx.events.EventPumpStatusChanged
 import app.aaps.core.keys.interfaces.Preferences
@@ -147,6 +148,17 @@ class NightAlarmEngine @Inject constructor(
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             rxBus.toFlow(EventNewBG::class).collect {
                 evaluateSuspend()
+            }
+        }
+
+        jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            rxBus.toFlow(EventMuteAllAlarms::class).collect {
+                val shouldAck = synchronized(lock) {
+                    (_state.value.activeLevel == AlarmLevel.CRITICAL_SIREN && !_state.value.isAcked) ||
+                        (speakerPlayer.isPlaying() && !speakerPlayer.isTestPlaying())
+                }
+                if (shouldAck) acknowledgeNow()
+                if (speakerPlayer.isTestPlaying()) stopTestAlarm()
             }
         }
 

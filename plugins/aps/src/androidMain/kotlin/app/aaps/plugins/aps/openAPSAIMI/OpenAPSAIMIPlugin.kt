@@ -622,6 +622,11 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
         ) return
         if (!hardLimits.checkHardLimits(profile.getIsfMgdl("OpenAPSAIMIPlugin"), InterfacesStrings.profile_sensitivity_value, HardLimits.LIMIT_ISF)) return
         if (!hardLimits.checkHardLimits(profile.getMaxDailyBasal(), CoreUiStrings.profile_max_daily_basal_value, 0.02, hardLimits.maxBasal())) return
+        if (!pump.isInitialized()) {
+            aapsLogger.info(LTag.APS, "Pump is not initialized yet - skipping loop without triggering basal hard-limit alarm")
+            rxBus.send(EventResetOpenAPSGui(rh.gs(R.string.pump_not_initialized)))
+            return
+        }
         if (!hardLimits.checkHardLimits(ch.fromPump(pump.baseBasalRate), CoreUiStrings.current_basal_value, 0.01, hardLimits.maxBasal())) return
 
         // End of check, start gathering data
