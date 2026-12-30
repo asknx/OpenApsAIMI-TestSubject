@@ -412,6 +412,11 @@ fun NavGraphBuilder.appNavGraph(
                 nullable = true
                 defaultValue = null
             },
+            navArgument("ecarbs_grams") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
             navArgument("ecarbs_dur") {
                 type = NavType.StringType
                 nullable = true

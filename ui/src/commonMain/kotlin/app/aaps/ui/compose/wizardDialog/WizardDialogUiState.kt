@@ -68,6 +68,8 @@ data class WizardDialogUiState(
     val targetBGLow: Double = 0.0,
     val targetBGHigh: Double = 0.0,
     val hasResult: Boolean = false,
+    val calculationId: Int = 0,
+    val carbsOverLimit: Boolean = false,
     val okVisible: Boolean = false,
 
     // Carbs type split (computed from carbs + carbsType OR manual FPU)
@@ -83,6 +85,7 @@ data class WizardDialogUiState(
     val fatGrams: Double = 0.0,
     val proteinGrams: Double = 0.0,
     val fpuECarbsEnabled: Boolean = false,
+    val fpuGramsOverride: Int? = null,
     val fpuDelayOverrideMin: Int? = null,
     val fpuDurationOverrideMin: Int? = null,
     val fpuUnits: Double = 0.0,

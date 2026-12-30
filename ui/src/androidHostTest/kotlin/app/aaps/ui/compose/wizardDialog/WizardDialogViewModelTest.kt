@@ -206,6 +206,21 @@ internal class WizardDialogViewModelTest {
         assertThat(calculation(used)[NOTES]).isEqualTo("test5415")
     }
 
+    @Test
+    fun `editing macros invalidates the previous confirmation before the coroutine runs`() {
+        givenWizardsThatCalculate()
+        sut.updateNotes("meal")
+        mainDispatcher.scheduler.advanceUntilIdle()
+        val previous = sut.uiState.value.calculationId
+        sut.updateFatGrams(25.0)
+        assertThat(sut.uiState.value.calculationId).isGreaterThan(previous)
+        assertThat(sut.uiState.value.okVisible).isFalse()
+        assertThat(sut.getConfirmationSummary()).isEmpty()
+        assertThat(sut.recordOnly(previous)).isFalse()
+        sut.deliverManualWizard()
+        assertThat(mockingDetails(wizardExecutor).invocations).isEmpty()
+    }
+
     /** Every calculation gets its own wizard, whose `doCalc` returns itself. Returns them in the order made. */
     private fun givenWizardsThatCalculate(): List<BolusWizard> {
         // Only after initialize() has run with no profile store, so it does not need everything a real start does

@@ -148,7 +148,7 @@ class AppRouteTest {
             protein = 22.0,
             eCarbsOn = true,
             eCarbsDelayMin = 90,
-            eCarbsDurationMin = 240
+            eCarbsDurationMin = 240, eCarbsGrams = 13
         )
         assertThat(route).contains("carbs=30")
         assertThat(route).contains("fat=18.5")
@@ -156,6 +156,7 @@ class AppRouteTest {
         assertThat(route).contains("ecarbs_on=true")
         assertThat(route).contains("ecarbs_delay=90")
         assertThat(route).contains("ecarbs_dur=240")
+        assertThat(route).contains("ecarbs_grams=13")
     }
 
     @Test

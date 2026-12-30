@@ -1308,6 +1308,8 @@
     <string name="aimi_no_history">Not enough glucose data for a proposal</string>
     <string name="aimi_review_again">Inputs changed. Review the calculation again.</string>
     <string name="aimi_meal_unavailable">Direct bolus unavailable. You can still record carbohydrates.</string>
+    <string name="aimi_meal_carbs_limit">Carbohydrate limit exceeded. Review the meal.</string>
+    <string name="aimi_meal_loop_failed">Carbohydrates saved. AIMI invocation failed. Do not enter this meal again.</string>
     <string name="aimi_meal_check">Check the treatment history before retrying. Carbohydrates may already be recorded.</string>
     <string name="aimi_enum_low">Low</string>
     <string name="aimi_enum_medium">Medium</string>

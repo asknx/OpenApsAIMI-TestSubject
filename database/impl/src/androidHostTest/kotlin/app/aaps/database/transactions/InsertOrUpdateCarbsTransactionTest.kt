@@ -27,6 +27,19 @@ class InsertOrUpdateCarbsTransactionTest {
     }
 
     @Test
+    fun `meal propagates a second insert failure to the enclosing Room transaction`() = runTest {
+        val fast = createCarbs(id = 0, amount = 40.0)
+        val extended = createCarbs(id = 0, amount = 20.0)
+        val failure = IllegalStateException("second insert")
+        whenever(carbsDao.insertNewEntry(extended)).thenThrow(failure)
+        val transaction = InsertMealCarbsTransaction(listOf(fast, extended), emptyList())
+        transaction.database = database
+        val error = runCatching { transaction.run() }.exceptionOrNull()
+        verify(carbsDao).insertNewEntry(fast)
+        assertThat(error).isSameInstanceAs(failure)
+    }
+
+    @Test
     fun `inserts new carbs when id not found`() = runTest {
         val carbs = createCarbs(id = 1, amount = 50.0)
 

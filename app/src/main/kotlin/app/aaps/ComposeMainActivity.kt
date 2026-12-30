@@ -717,24 +717,28 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         val fat = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_FAT)) routeIntent.getDoubleExtra(EXTRA_OPEN_WIZARD_FAT, 0.0) else null
         val protein = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_PROTEIN)) routeIntent.getDoubleExtra(EXTRA_OPEN_WIZARD_PROTEIN, 0.0) else null
         val eCarbsOn = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_ON)) routeIntent.getBooleanExtra(EXTRA_OPEN_WIZARD_ECARBS_ON, false) else null
+        val eCarbsGrams = routeIntent.getIntExtra(EXTRA_OPEN_WIZARD_ECARBS_GRAMS, 0).takeIf { it > 0 }
         val eCarbsDelay = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_DELAY)) routeIntent.getIntExtra(EXTRA_OPEN_WIZARD_ECARBS_DELAY, 0) else null
         val eCarbsDur = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_DURATION)) routeIntent.getIntExtra(EXTRA_OPEN_WIZARD_ECARBS_DURATION, 0) else null
         listOf(
             EXTRA_OPEN_WIZARD_CARBS, EXTRA_OPEN_WIZARD_NOTES, EXTRA_OPEN_WIZARD_FAT,
             EXTRA_OPEN_WIZARD_PROTEIN, EXTRA_OPEN_WIZARD_ECARBS_ON,
-            EXTRA_OPEN_WIZARD_ECARBS_DELAY, EXTRA_OPEN_WIZARD_ECARBS_DURATION
+            EXTRA_OPEN_WIZARD_ECARBS_GRAMS, EXTRA_OPEN_WIZARD_ECARBS_DELAY, EXTRA_OPEN_WIZARD_ECARBS_DURATION
         ).forEach { intent?.removeExtra(it) }
-        navController.navigate(
-            AppRoute.WizardDialog.createRoute(
-                carbs = carbs,
-                notes = notes,
-                fat = fat,
-                protein = protein,
-                eCarbsOn = eCarbsOn,
-                eCarbsDelayMin = eCarbsDelay,
-                eCarbsDurationMin = eCarbsDur
+        navigator(navController).guarded(ProtectionCheck.Protection.BOLUS) {
+            navController.navigate(
+                AppRoute.WizardDialog.createRoute(
+                    carbs = carbs,
+                    notes = notes,
+                    fat = fat,
+                    protein = protein,
+                    eCarbsOn = eCarbsOn,
+                    eCarbsGrams = eCarbsGrams,
+                    eCarbsDelayMin = eCarbsDelay,
+                    eCarbsDurationMin = eCarbsDur
+                )
             )
-        )
+        }
     }
 
     private companion object {
@@ -747,6 +751,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         const val EXTRA_OPEN_WIZARD_FAT = "aimi_open_wizard_fat"
         const val EXTRA_OPEN_WIZARD_PROTEIN = "aimi_open_wizard_protein"
         const val EXTRA_OPEN_WIZARD_ECARBS_ON = "aimi_open_wizard_ecarbs_on"
+        const val EXTRA_OPEN_WIZARD_ECARBS_GRAMS = "aimi_open_wizard_ecarbs_grams"
         const val EXTRA_OPEN_WIZARD_ECARBS_DELAY = "aimi_open_wizard_ecarbs_delay"
         const val EXTRA_OPEN_WIZARD_ECARBS_DURATION = "aimi_open_wizard_ecarbs_duration"
     }

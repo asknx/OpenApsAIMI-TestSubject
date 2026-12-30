@@ -2,6 +2,7 @@ package app.aaps.plugins.aps.openAPSAIMI.advisor
 
 import app.aaps.core.data.model.BS
 import app.aaps.core.data.model.CA
+import app.aaps.core.data.model.WarsawFpuCalculator
 import app.aaps.core.data.model.GV
 import java.util.Calendar
 import java.util.TimeZone
@@ -95,7 +96,11 @@ object AimiModeHistoryAnalyzer {
         val windowStartMs = nowMs - TimeUnit.DAYS.toMillis(safeDays.toLong())
 
         val cal = Calendar.getInstance(timeZone)
-        val validCarbs = carbs.filter { it.isValid && it.amount.isFinite() && it.amount >= MIN_MEAL_CARBS_GRAMS && it.timestamp in windowStartMs..nowMs }
+        val validCarbs = carbs.filter {
+            // Wizard shares the note with the immediate portion. Only the extended row is virtual.
+            it.isValid && it.amount.isFinite() && it.amount >= MIN_MEAL_CARBS_GRAMS &&
+                it.timestamp in windowStartMs..nowMs && !(it.duration > 0 && WarsawFpuCalculator.hasECarbsMarker(it.notes))
+        }
         val validBoluses = boluses.filter { it.isValid && it.type == BS.Type.NORMAL && !it.isBasalInsulin && it.amount.isFinite() && it.amount > 0.0 && it.timestamp <= nowMs }
         val validBg = bgReadings.filter { it.isValid && it.value in 39.0..500.0 }.sortedBy { it.timestamp }
 

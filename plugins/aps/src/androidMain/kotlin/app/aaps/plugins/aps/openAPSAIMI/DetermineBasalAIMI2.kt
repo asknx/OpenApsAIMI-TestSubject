@@ -6084,10 +6084,16 @@ class DetermineBasalaimiSMB2 @Inject constructor(
 
         // Query unexpanded CA rows because AppRepository.expandCarbs() does not copy notes onto 15-min ticks.
         val eCarbsLookbackStart = systemTime - 14 * 3_600_000L
-        val unexpandedCarbs = runCatching {
+        val carbHistory = try {
             runBlocking { persistenceLayer.getCarbsFromTimeNotExpanded(eCarbsLookbackStart, true) }
-        }.getOrDefault(emptyList())
-        this.hasActiveOrFutureAimiECarbs = app.aaps.core.data.model.WarsawFpuCalculator.hasActiveOrFutureECarbs(
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "Cannot verify eCarbs history, suppressing lateFatRise", e)
+            null
+        }
+        val unexpandedCarbs = carbHistory.orEmpty()
+        this.hasActiveOrFutureAimiECarbs = carbHistory == null || app.aaps.core.data.model.WarsawFpuCalculator.hasActiveOrFutureECarbs(
             carbs = unexpandedCarbs,
             nowMs = systemTime,
             requireMarker = true
@@ -6103,7 +6109,9 @@ class DetermineBasalaimiSMB2 @Inject constructor(
             fallbackEnabled = fpFallbackEnabled,
             hasActiveOrFutureECarbs = this.hasActiveOrFutureAimiECarbs
         )
-        if (this.hasActiveOrFutureAimiECarbs) {
+        if (carbHistory == null) {
+            consoleLog.add("AIMI eCarbs history unavailable: suppressing lateFatRise heuristics.")
+        } else if (this.hasActiveOrFutureAimiECarbs) {
             consoleLog.add(
                 String.format(
                     java.util.Locale.US,

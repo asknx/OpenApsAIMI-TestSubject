@@ -999,13 +999,15 @@ internal class ClientControlReceiverTest {
                     clientId, secret,
                     message = ClientControlMessage.WizardPrepare(
                         bg = 120.0, carbs = 30, percentage = 100, directCorrection = 0.0, carbTime = 0,
-                        useBg = true, useCob = true, useIob = true, useTt = true, useTrend = false, alarm = false, notes = ""
+                        useBg = true, useCob = true, useIob = true, useTt = true, useTrend = false, alarm = false, notes = "",
+                        eCarbsGrams = 13, eCarbsDelayMinutes = 90, eCarbsDurationMinutes = 195
                     ),
                     counter = 5L, wantsAck = true
                 )
             )
         )
 
+        verify(masterActionExecutor).prepareWizard(argThat { eCarbsGrams == 13 && eCarbsDurationMinutes == 195 }, anyOrNull())
         val done = acks.last()
         assertThat(done.status.name).isEqualTo("Ok")
         val preview = Json.decodeFromString<BolusPreview>(done.payload!!)

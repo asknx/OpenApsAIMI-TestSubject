@@ -73,6 +73,7 @@ import app.aaps.database.transactions.InsertOrUpdateBolusCalculatorResultTransac
 import app.aaps.database.transactions.InsertOrUpdateBolusTransaction
 import app.aaps.database.transactions.InsertOrUpdateCachedTotalDailyDoseTransaction
 import app.aaps.database.transactions.InsertOrUpdateCalibrationEntryTransaction
+import app.aaps.database.transactions.InsertMealCarbsTransaction
 import app.aaps.database.transactions.InsertOrUpdateCarbsTransaction
 import app.aaps.database.transactions.InsertOrUpdateEffectiveProfileSwitchTransaction
 import app.aaps.database.transactions.InsertOrUpdateFoodTransaction
@@ -540,6 +541,19 @@ class PersistenceLayerImpl(
 
     override suspend fun getNextSyncElementCarbs(id: Long): Pair<CA, CA>? = withContext(aapsIoDispatcher) {
         repository.getNextSyncElementCarbs(id)?.let { pair -> Pair(pair.first.fromDb(), pair.second.fromDb()) }
+    }
+
+    override suspend fun insertMealCarbs(rows: List<CA>, action: Action, source: Sources) = withContext(aapsIoDispatcher) {
+        val entries = if (config.AAPSCLIENT || source == Sources.Database) emptyList() else rows.map {
+            UE(
+                timestamp = dateUtil.now(),
+                action = action,
+                source = source,
+                note = it.notes.orEmpty(),
+                values = listOf(ValueWithUnit.Timestamp(it.timestamp), ValueWithUnit.Gram(it.amount.toInt()))
+            ).toDb()
+        }
+        repository.runTransactionForResultSuspend(InsertMealCarbsTransaction(rows.map { it.toDb() }, entries))
     }
 
     override suspend fun insertOrUpdateCarbs(carbs: CA, action: Action, source: Sources, note: String?): PersistenceLayer.TransactionResult<CA> = withContext(aapsIoDispatcher) {

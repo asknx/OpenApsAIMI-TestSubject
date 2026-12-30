@@ -774,6 +774,7 @@ class ClientControlReceiver(
             carbTime = message.carbTime, useBg = message.useBg, useCob = message.useCob, useIob = message.useIob,
             useTt = message.useTt, useTrend = message.useTrend, alarm = message.alarm, notes = message.notes,
             eCarbsGrams = message.eCarbsGrams, eCarbsDelayMinutes = message.eCarbsDelayMinutes, eCarbsDurationHours = message.eCarbsDurationHours,
+            eCarbsDurationMinutes = message.eCarbsDurationMinutes,
             profileName = message.profileName, source = Sources.NSClient
         )
         return when (val result = masterActionExecutor.prepareWizard(inputs, entry.caller)) {

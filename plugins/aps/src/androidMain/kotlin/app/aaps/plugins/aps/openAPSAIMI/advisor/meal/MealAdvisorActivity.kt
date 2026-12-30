@@ -824,6 +824,9 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
             putExtra("aimi_open_wizard_fat", confirmation.fat)
             putExtra("aimi_open_wizard_protein", confirmation.protein)
             putExtra("aimi_open_wizard_ecarbs_on", confirmation.eCarbsEnabled && confirmation.eCarbs > 0)
+            if (manualECarbsOverride && confirmation.eCarbsEnabled && confirmation.eCarbs > 0) {
+                putExtra("aimi_open_wizard_ecarbs_grams", confirmation.eCarbs)
+            }
             putExtra("aimi_open_wizard_ecarbs_delay", confirmation.delayMin)
             putExtra("aimi_open_wizard_ecarbs_duration", confirmation.durationMin)
         }
@@ -847,11 +850,20 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
             return
         }
 
+        if (listOf(confirmation.fastCarbs, confirmation.eCarbs).any {
+                it > 0 && constraints.applyCarbsConstraints(ConstraintObject(it, aapsLogger)).value() != it
+            }
+        ) {
+            Toast.makeText(this, R.string.aimi_meal_carbs_limit, Toast.LENGTH_LONG).show()
+            return
+        }
+
         submitting = true
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                try {
+            try {
+                withContext(Dispatchers.IO) {
                     val now = dateUtil.now()
+                    val rows = mutableListOf<CA>()
                     val baseNote = formatMealNote(confirmation.description)
 
                     // 1. Insert fast carbs ONLY when > 0 (never create an empty 0 g row).
@@ -873,7 +885,7 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
                             notes = fastNote,
                             ids = IDs()
                         )
-                        persistenceLayer.insertOrUpdateCarbs(fastCa, Action.TREATMENT, Sources.CarbDialog, fastCa.notes)
+                        rows += fastCa
                     }
 
                     // 2. Insert delayed eCarbs ONLY when eCarbs toggle is ON and amount > 0.
@@ -891,32 +903,38 @@ class MealAdvisorActivity : MetroAppCompatActivity() {
                             notes = eCarbsNote,
                             ids = IDs()
                         )
-                        persistenceLayer.insertOrUpdateCarbs(eCarbsCa, Action.TREATMENT, Sources.CarbDialog, eCarbsCa.notes)
+                        rows += eCarbsCa
                     }
 
-                    // 3. NEVER write OApsAIMIMealAdvisorTrigger (no 30 U bypass / no limit override).
-                    // Transfer to AIMI only invokes the standard loop with ordinary MaxSMB / MaxIOB limits.
-                    if (isAimiPropose) {
-                        loop.invoke("MealAdvisor_AIMI", true)
-                    }
-
-                    withContext(Dispatchers.Main) {
-                        val msgRes = if (isAimiPropose) R.string.aimi_meal_transferred_aimi else R.string.aimi_meal_recorded_summary
-                        Toast.makeText(
-                            this@MealAdvisorActivity,
-                            getString(msgRes, confirmation.fastCarbs, confirmation.eCarbs),
-                            Toast.LENGTH_LONG
-                        ).show()
-                        finish()
-                    }
-                } catch (e: Exception) {
-                    aapsLogger.error(LTag.APS, "MealAdvisor submit failed", e)
-                    submitting = false
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(this@MealAdvisorActivity, R.string.aimi_meal_check, Toast.LENGTH_LONG).show()
-                    }
+                    persistenceLayer.insertMealCarbs(rows, Action.TREATMENT, Sources.CarbDialog)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                aapsLogger.error(LTag.APS, "MealAdvisor save failed", e)
+                submitting = false
+                Toast.makeText(this@MealAdvisorActivity, R.string.aimi_meal_check, Toast.LENGTH_LONG).show()
+                return@launch
             }
+
+            // The meal is committed. A loop failure must never re-enable submission.
+            val message = if (isAimiPropose) {
+                try {
+                    withContext(Dispatchers.IO) { loop.invoke("MealAdvisor_AIMI", true) }
+                    R.string.aimi_meal_transferred_aimi
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    aapsLogger.error(LTag.APS, "Meal saved but loop invocation failed", e)
+                    R.string.aimi_meal_loop_failed
+                }
+            } else R.string.aimi_meal_recorded_summary
+            Toast.makeText(
+                this@MealAdvisorActivity,
+                getString(message, confirmation.fastCarbs, confirmation.eCarbs),
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
         }
     }
 }

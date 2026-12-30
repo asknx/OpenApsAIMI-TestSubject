@@ -1388,6 +1388,8 @@
     <string name="aimi_no_history">Недостаточно данных ГК для предложения</string>
     <string name="aimi_review_again">Данные изменились. Проверьте расчёт повторно.</string>
     <string name="aimi_meal_unavailable">Прямой болюс недоступен. Можно записать углеводы.</string>
+    <string name="aimi_meal_carbs_limit">Превышен лимит углеводов. Проверьте приём пищи.</string>
+    <string name="aimi_meal_loop_failed">Углеводы записаны. Ошибка запуска AIMI. Не вводите этот приём пищи повторно.</string>
     <string name="aimi_meal_check">Проверьте историю перед повтором. Углеводы могли быть записаны.</string>
     <string name="aimi_enum_low">Низкая</string>
     <string name="aimi_enum_medium">Средняя</string>

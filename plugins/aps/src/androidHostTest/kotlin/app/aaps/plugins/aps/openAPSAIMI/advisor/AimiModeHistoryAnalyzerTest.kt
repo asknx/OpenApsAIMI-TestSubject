@@ -43,6 +43,8 @@ class AimiModeHistoryAnalyzerTest {
         val carbs = listOf(
             CA(timestamp = atUtc(1, 8, 0, now), duration = 0, amount = 40.0),
             CA(timestamp = atUtc(2, 8, 30, now), duration = 0, amount = 45.0),
+            // The virtual portion has its own matching bolus but is not a third meal.
+            CA(timestamp = atUtc(3, 8, 0, now), duration = 10_800_000L, amount = 18.0, notes = "[AIMI_ECARBS]"),
             // Outside 14d window
             CA(timestamp = atUtc(20, 8, 0, now), duration = 0, amount = 50.0)
         )

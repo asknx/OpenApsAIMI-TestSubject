@@ -297,7 +297,8 @@ class WizardDialogViewModel(
                 fatGrams = initialFat,
                 proteinGrams = initialProtein,
                 fpuECarbsEnabled = initialFpuEnabled,
-                fpuDelayOverrideMin = initialDelayOverride,
+                fpuGramsOverride = savedStateHandle.get<String>("ecarbs_grams")?.toIntOrNull()?.takeIf { initialFpuEnabled && it > 0 },
+            fpuDelayOverrideMin = initialDelayOverride,
                 fpuDurationOverrideMin = initialDurationOverride,
                 fpuThresholdFpu = fpuConfig.thresholdFpu,
                 fpuMaxECarbsGrams = fpuConfig.maxECarbsGrams,
@@ -378,13 +379,13 @@ class WizardDialogViewModel(
 
     fun updateFatGrams(value: Double) {
         val clamped = WarsawFpuCalculator.sanitizeGrams(value).coerceAtMost(500.0)
-        _uiState.update { it.copy(fatGrams = clamped) }
+        _uiState.update { it.copy(fatGrams = clamped, fpuGramsOverride = it.fpuGramsOverride.takeIf { _ -> it.fatGrams == clamped }) }
         recalculate()
     }
 
     fun updateProteinGrams(value: Double) {
         val clamped = WarsawFpuCalculator.sanitizeGrams(value).coerceAtMost(500.0)
-        _uiState.update { it.copy(proteinGrams = clamped) }
+        _uiState.update { it.copy(proteinGrams = clamped, fpuGramsOverride = it.fpuGramsOverride.takeIf { _ -> it.proteinGrams == clamped }) }
         recalculate()
     }
 
@@ -528,13 +529,21 @@ class WizardDialogViewModel(
                 fpuMaxDurationMin = fpuConfig.maxDurationMin
             )
         }
-        recalculateSuspend()
+        recalculateSuspend(invalidateCalculation())
     }
 
     // --- Calculation ---
 
     private fun recalculate() {
-        viewModelScope.launch { recalculateSuspend() }
+        val id = invalidateCalculation()
+        viewModelScope.launch { recalculateSuspend(id) }
+    }
+
+    private fun invalidateCalculation(): Int {
+        val id = ++calculations
+        wizard = null
+        _uiState.update { it.copy(calculationId = id, okVisible = false, carbsOverLimit = false) }
+        return id
     }
 
     /**
@@ -544,8 +553,8 @@ class WizardDialogViewModel(
      */
     private var calculations = 0
 
-    private suspend fun recalculateSuspend() {
-        val calculation = ++calculations
+    private suspend fun recalculateSuspend(calculation: Int) {
+        if (calculation != calculations) return
         val state = uiState.value
         val profileStore = profileRepository.profile.value ?: return
 
@@ -591,13 +600,18 @@ class WizardDialogViewModel(
         )
         val carbsType = if (useManualFpu) CarbsType.BREAD else state.carbsType
         val effectiveCarbs = carbsType.carbsNow(state.carbs)
-        val eCarbs = if (useManualFpu) fpuResult.eCarbsGrams else carbsType.eCarbs(state.carbs)
-        val baseECarbsDelay = if (useManualFpu) fpuResult.delayMinutes else carbsType.eCarbsDelayMinutes
+        val manualGrams = state.fpuGramsOverride?.let { WarsawFpuCalculator.clampECarbsGrams(it, fpuConfig) }
+        val eCarbs = if (useManualFpu) manualGrams ?: fpuResult.eCarbsGrams else carbsType.eCarbs(state.carbs)
+        val baseECarbsDelay = if (useManualFpu) {
+            state.fpuDelayOverrideMin?.let { WarsawFpuCalculator.clampDelayMinutes(it, fpuConfig) } ?: fpuResult.delayMinutes
+        } else carbsType.eCarbsDelayMinutes
         val eCarbsDurationHours = if (useManualFpu) 0 else carbsType.eCarbsDurationHours
-        val eCarbsDurationMinutes = if (useManualFpu && eCarbs > 0) fpuResult.durationMinutes else 0
+        val eCarbsDurationMinutes = if (useManualFpu && eCarbs > 0) {
+            state.fpuDurationOverrideMin?.let { WarsawFpuCalculator.clampDurationMinutes(it, fpuConfig) } ?: fpuResult.durationMinutes
+        } else 0
         val effectiveDelayResult = WarsawFpuCalculator.effectiveDelayMinutes(baseECarbsDelay, state.carbTime)
 
-        // Carbs constraint check (on effective carbs only)
+        val extendedOverLimit = eCarbs > 0 && constraintChecker.applyCarbsConstraints(ConstraintObject(eCarbs, aapsLogger)).value() != eCarbs
         val carbsAfterConstraint = constraintChecker.applyCarbsConstraints(ConstraintObject(effectiveCarbs, aapsLogger)).value()
 
         // Direct correction value
@@ -667,7 +681,9 @@ class WizardDialogViewModel(
                 targetBGLow = 0.0, // not exposed directly
                 targetBGHigh = 0.0,
                 hasResult = true,
-                okVisible = w.data.calculatedTotalInsulin > 0.0 || carbsAfterConstraint > 0 || eCarbs > 0,
+                carbsOverLimit = extendedOverLimit || carbsAfterConstraint != effectiveCarbs,
+                okVisible = !extendedOverLimit && carbsAfterConstraint == effectiveCarbs &&
+                    (w.data.calculatedTotalInsulin > 0.0 || carbsAfterConstraint > 0 || eCarbs > 0),
                 hasTempTarget = hasTT,
                 effectiveCarbs = effectiveCarbs,
                 eCarbs = eCarbs,
@@ -692,7 +708,7 @@ class WizardDialogViewModel(
     // --- Action methods ---
 
     fun hasAction(): Boolean =
-        wizard?.let { it.insulinAfterConstraints > 0 || it.carbs > 0 || uiState.value.eCarbs > 0 } ?: false
+        uiState.value.okVisible && wizard?.let { it.insulinAfterConstraints > 0 || it.carbs > 0 || uiState.value.eCarbs > 0 } == true
 
     fun getConfirmationSummary(): List<ConfirmationLine> {
         val state = uiState.value
@@ -713,11 +729,13 @@ class WizardDialogViewModel(
      * locally via [BolusWizard.executeNormal] with forcedRecordOnly. The DELIVERY path is [deliverManualWizard].
      * appScope: the screen pops on confirm, which would cancel viewModelScope before the write runs.
      */
-    fun recordOnly() {
+    fun recordOnly(expectedId: Int = calculations): Boolean {
         val state = uiState.value
+        val confirmed = wizard ?: return false
+        if (!state.okVisible || state.waitsForSmb || expectedId != state.calculationId) return false
         val effectiveNotes = buildEffectiveNotes(state)
         appScope.launch {
-            wizard?.apply { notes = effectiveNotes }?.executeNormal(
+            confirmed.apply { notes = effectiveNotes }.executeNormal(
                 // ShowDeliveryError is the full screen BOLUS_ERROR alarm, so a command dropped on purpose takes the
                 // plain dialog instead. The record-only path should never see one (it writes straight to the
                 // database and never queues a pump command), but the guard is one line and the alarm is not.
@@ -732,6 +750,7 @@ class WizardDialogViewModel(
                 eCarbsDurationMinutes = state.eCarbsDurationMinutes
             )
         }
+        return true
     }
 
     fun savePreferences() {
@@ -750,6 +769,7 @@ class WizardDialogViewModel(
      */
     fun deliverManualWizard() {
         val state = uiState.value
+        if (!state.okVisible || state.waitsForSmb || wizard == null) return
         val useManualFpu = state.fpuSectionEnabled && state.fpuECarbsEnabled
         val effectiveCarbs = if (useManualFpu) state.carbs else state.carbsType.carbsNow(state.carbs)
         val effectiveNotes = buildEffectiveNotes(state)

@@ -370,6 +370,8 @@ interface PersistenceLayer {
      * @param source Source for UserEntry logging
      * @return List of inserted/updated records
      */
+    suspend fun insertMealCarbs(rows: List<CA>, action: Action, source: Sources)
+
     suspend fun insertOrUpdateCarbs(carbs: CA, action: Action, source: Sources, note: String? = null): TransactionResult<CA>
 
     /**

@@ -518,7 +518,9 @@ class MasterActionExecutorImplTest : TestBaseWithProfile() {
         carbs: Int = 20,
         executor: MasterActionExecutorImpl = create(),
         carbTime: Int = 0,
-        alarm: Boolean = false
+        alarm: Boolean = false,
+        extended: Int = 0,
+        limit: Int? = null
     ): MasterActionExecutor.PrepareResult {
         whenever(config.appInitialized).thenReturn(true)
         whenever(runningModeGuard.rejectionMessage(any())).thenReturn(null)
@@ -550,7 +552,9 @@ class MasterActionExecutorImplTest : TestBaseWithProfile() {
                 tempTargetLabel = null, ic = 10.0, sens = 50.0
             )
         )
+        if (limit != null) stubCarbsLimit(limit)
         val inputs = MasterActionExecutor.WizardInputs(
+            eCarbsGrams = extended,
             bg = 0.0, carbs = carbs, percentage = 100, directCorrection = 0.0, carbTime = carbTime, useBg = false, useCob = false, useIob = false,
             useTt = false, useTrend = false, alarm = alarm, notes = ""
         )
@@ -630,6 +634,12 @@ class MasterActionExecutorImplTest : TestBaseWithProfile() {
         executor.confirm(prepared.bolusId, Sources.CarbDialog, { })
 
         verify(eatReminder, never()).start(any())
+    }
+
+    @Test
+    fun prepareWizard_refusesOverLimitExtendedPortion() = runTest {
+        val result = preparedManualWizard(2.0, 2.0, carbs = 20, extended = 49, limit = 48)
+        assertThat((result as MasterActionExecutor.PrepareResult.Error).message).isEqualTo(baseText.gs(CoreUiStrings.wizard_carbs_constraint))
     }
 
     @Test

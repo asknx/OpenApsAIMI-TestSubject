@@ -153,7 +153,7 @@ fun WizardDialogScreen(
     // Dialog states (rememberSaveable to survive rotation)
     var showConfirmation by rememberSaveable { mutableStateOf(false) }
     var showNoAction by rememberSaveable { mutableStateOf(false) }
-    var showRecordOnly by rememberSaveable { mutableStateOf(false) }
+    var recordOnlyId by remember { mutableStateOf<Int?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
     // Settings bottom sheet
@@ -173,7 +173,7 @@ fun WizardDialogScreen(
         when {
             !viewModel.hasAction()   -> showNoAction = true
             // Master can't deliver → log the wizard calc locally (record-only). Master-only; a client always delivers.
-            uiState.forcedRecordOnly -> showRecordOnly = true
+            uiState.forcedRecordOnly -> recordOnlyId = uiState.calculationId
             // Deliver role-transparently: the master recomputes, caps + authors the confirmation and shows it on the
             // single app-level dialog (both roles); the advisor fork is decided from the master's prepared result.
             // The wizard stays open behind the confirmation — it closes only after the user confirms (via the
@@ -194,15 +194,15 @@ fun WizardDialogScreen(
 
     // Record-only confirmation (master can't deliver): locally-built lines, persisted on confirm. The delivery path
     // shows the master-authored confirmation on the single app-level dialog instead (see deliverManualWizard).
-    if (showRecordOnly) {
+    if (recordOnlyId == uiState.calculationId && uiState.okVisible) {
         ElementConfirmationDialog(
             elementType = ElementType.BOLUS_WIZARD,
             lines = viewModel.getConfirmationSummary(),
             onConfirm = {
-                viewModel.recordOnly()
-                onNavigateBack()
+                if (viewModel.recordOnly(uiState.calculationId)) onNavigateBack()
+                recordOnlyId = null
             },
-            onDismiss = { showRecordOnly = false }
+            onDismiss = { recordOnlyId = null }
         )
     }
 
@@ -293,6 +293,7 @@ internal fun WizardDialogContent(
                         }
                     }
                 )
+                if (uiState.carbsOverLimit) Text(stringResource(CoreUiStrings.wizard_carbs_constraint))
                 if (uiState.forcedRecordOnly) RecordOnlyBanner()
                 if (uiState.waitsForSmb) SmbBeingDeliveredBanner()
             }

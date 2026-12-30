@@ -79,7 +79,7 @@ sealed class AppRoute(val route: String) {
     data object TreatmentDialog : AppRoute("treatment_dialog")
     data object TempBasalDialog : AppRoute("temp_basal_dialog")
     data object ExtendedBolusDialog : AppRoute("extended_bolus_dialog")
-    data object WizardDialog : AppRoute("wizard_dialog?carbs={carbs}&notes={notes}&fat={fat}&protein={protein}&ecarbs_on={ecarbs_on}&ecarbs_delay={ecarbs_delay}&ecarbs_dur={ecarbs_dur}") {
+    data object WizardDialog : AppRoute("wizard_dialog?carbs={carbs}&notes={notes}&fat={fat}&protein={protein}&ecarbs_on={ecarbs_on}&ecarbs_delay={ecarbs_delay}&ecarbs_dur={ecarbs_dur}&ecarbs_grams={ecarbs_grams}") {
 
         fun createRoute(
             carbs: Int? = null,
@@ -88,7 +88,8 @@ sealed class AppRoute(val route: String) {
             protein: Double? = null,
             eCarbsOn: Boolean? = null,
             eCarbsDelayMin: Int? = null,
-            eCarbsDurationMin: Int? = null
+            eCarbsDurationMin: Int? = null,
+            eCarbsGrams: Int? = null
         ): String {
             val params = buildList {
                 carbs?.let { add("carbs=$it") }
@@ -97,6 +98,7 @@ sealed class AppRoute(val route: String) {
                 protein?.let { add("protein=$it") }
                 eCarbsOn?.let { add("ecarbs_on=$it") }
                 eCarbsDelayMin?.let { add("ecarbs_delay=$it") }
+                eCarbsGrams?.let { add("ecarbs_grams=$it") }
                 eCarbsDurationMin?.let { add("ecarbs_dur=$it") }
             }
             return if (params.isEmpty()) "wizard_dialog"
