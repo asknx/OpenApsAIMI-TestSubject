@@ -37,6 +37,8 @@ import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
@@ -80,7 +82,7 @@ class LoopPluginTest : TestBaseWithProfile() {
     @Mock lateinit var smbPause: SmbPause
 
     private lateinit var loopPlugin: LoopPlugin
-    private val testScope = CoroutineScope(Dispatchers.Unconfined)
+    private val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
     @BeforeEach fun prepare() {
         whenever(config.APS).thenReturn(true)
@@ -116,6 +118,7 @@ class LoopPluginTest : TestBaseWithProfile() {
      */
     @AfterEach fun cancelPendingWork() {
         loopPlugin.smbFallbackJob?.cancel()
+        testScope.cancel()
     }
 
     @Test
