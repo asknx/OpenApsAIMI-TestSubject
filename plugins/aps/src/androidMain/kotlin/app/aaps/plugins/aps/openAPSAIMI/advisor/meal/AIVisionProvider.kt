@@ -1,15 +1,17 @@
 package app.aaps.plugins.aps.openAPSAIMI.advisor.meal
 
 import android.graphics.Bitmap
-import org.json.JSONObject
+import app.aaps.core.data.model.WarsawFpuCalculator
 import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.round
 
 /**
- * Common interface for AI vision providers
+ * Common interface for AI vision and text meal-analysis providers
  */
 interface AIVisionProvider {
     suspend fun estimateFromImage(bitmap: Bitmap, userDescription: String, apiKey: String, glucoseContext: String?): EstimationResult
+    suspend fun estimateFromText(userDescription: String, apiKey: String, glucoseContext: String?): EstimationResult
     val displayName: String
     val providerId: String
 }
@@ -28,6 +30,7 @@ data class EstimationResult(
     val carbs: MacroRange,
     val protein: MacroRange,
     val fat: MacroRange,
+    /** eCarbs gram equivalent: (fat*9 + protein*4) / 10 (kept for backwards compatibility). */
     val fpuEquivalent: Double,
     val glycemicIndex: String,
     val absorptionSpeed: String,
@@ -38,22 +41,36 @@ data class EstimationResult(
     val insulinRelevantNotes: List<String>,
     val reasoning: String,
     val recommendedCarbsForDose: Double,
-    val recommendedCarbsReason: String
+    val recommendedCarbsReason: String,
+    /** True Fat-Protein Units: (fat*9 + protein*4) / 100. */
+    val fpuUnits: Double = 0.0,
+    /** LLM-suggested eCarbs onset delay in minutes (unclamped to user prefs yet; sanity-bounded 0..240). */
+    val absorptionDelayMin: Int? = null,
+    /** LLM-suggested eCarbs absorption duration in minutes (sanity-bounded 60..480). */
+    val absorptionDurationMin: Int? = null,
+    val mealType: String = "MIXED",
+    val kineticNote: String = ""
 )
 
 object FoodAnalysisPrompt {
     const val SYSTEM_PROMPT = """
 You are a Clinical Nutritionist and Diabetic Carb-Counting expert.
-Analyze the meal image and return STRICT JSON ONLY.
+Analyze the meal (image if provided, otherwise text description) and return STRICT JSON ONLY.
 
 ## NUTRITION PROTOCOL
-1. Identify visible items and volume cues.
-2. **FATSECRET DATA (TRUTH SOURCE)**: If the "User clarification" contains "FatSecret Data", treat those nutritional values as HIGH-ACCURACY lab data for the identified product. Use them as your primary source for per-serving macros.
-3. Carefully analyze other context in the "User clarification" field (e.g., "Half portion"). If it specifies a portion, calculate final totals based on the FatSecret macros adjusted by that portion.
+1. Identify visible or described items and volume cues.
+2. **FATSECRET / OPENFOODFACTS DATA (TRUTH SOURCE)**: If the "User clarification" contains database data, treat those nutritional values as HIGH-ACCURACY lab data for the identified product. Use them as your primary source for per-serving macros.
+3. Carefully analyze other context in the "User clarification" field (e.g., "Half portion"). If it specifies a portion, calculate final totals adjusted by that portion.
 4. Estimate mass (g) for Carbs, Protein, and Fat.
-5. Assess Glycemic Impact and confidence levels.
+5. Assess Glycemic Impact, meal absorption kinetics (eCarbs delay/duration for fat & protein), and confidence levels.
 6. If uncertain about volume or ingredients, lean conservative on 'estimate'.
 7. Protein/Fat: Do NOT hallucinate hidden oils; be realistic/conservative.
+
+## ABSORPTION KINETICS (ADVISORY FOR WARSAW FPU / eCarbs)
+- `meal_type`: "FAST_CARB" | "MIXED" | "HIGH_FAT_PROTEIN" | "LOW_CARB_PROTEIN_FAT"
+- `absorption_delay_min`: integer 0..240 (or null if negligible fat/protein). Typical: 60 for mixed meals, 90-120 for pizza/high-fat.
+- `absorption_duration_min`: integer 60..480 (or null if negligible fat/protein). Typical: 180-300 depending on fat/protein load.
+- `kinetic_note`: short explanation of expected glucose rise profile.
 
 ## GLUCOSE CONTEXT (ADVISORY)
 If glucose context is provided (BG readings and trend):
@@ -70,6 +87,10 @@ If glucose context is provided (BG readings and trend):
   "protein_g": { "estimate": number, "min": number, "max": number },
   "fat_g": { "estimate": number, "min": number, "max": number },
   "absorption_speed": "FAST" | "MIXED" | "SLOW",
+  "meal_type": "FAST_CARB" | "MIXED" | "HIGH_FAT_PROTEIN" | "LOW_CARB_PROTEIN_FAT",
+  "absorption_delay_min": integer | null,
+  "absorption_duration_min": integer | null,
+  "kinetic_note": "string",
   "glycemic_index": "LOW" | "MEDIUM" | "HIGH",
   "confidence": "LOW" | "MEDIUM" | "HIGH",
   "portion_confidence": "LOW" | "MEDIUM" | "HIGH",
@@ -79,6 +100,22 @@ If glucose context is provided (BG readings and trend):
   "rationale": "concise nutrition summary including impact of glucose context and user clarification if provided"
 }
 """
+
+    fun buildUserPrompt(userDescription: String, glucoseContext: String?, hasImage: Boolean): String {
+        return StringBuilder().apply {
+            if (userDescription.isNotBlank()) {
+                append(
+                    if (hasImage) "User clarification: \"$userDescription\". "
+                    else "Meal description: \"$userDescription\". "
+                )
+            }
+            if (glucoseContext != null) append("$glucoseContext. ")
+            append(
+                if (hasImage) "Analyze this meal image and return JSON only according to the required schema."
+                else "Analyze this meal description (no image provided) and return JSON only according to the required schema."
+            )
+        }.toString()
+    }
 
     fun cleanJsonResponse(raw: String): String {
         return raw.trim()
@@ -90,15 +127,26 @@ If glucose context is provided (BG readings and trend):
 
     private fun roundToHalf(value: Double): Double = round(value * 2.0) / 2.0
 
-    private fun clamp(v: Double): Double = v.coerceIn(0.0, 500.0)
+    private fun clamp(v: Double): Double = if (v.isFinite()) v.coerceIn(0.0, 500.0) else 0.0
 
-    private fun normalizeLevel(input: String?): String = input?.uppercase()?.let { 
-        if (it in listOf("LOW", "MEDIUM", "HIGH")) it else "MEDIUM" 
+    private fun normalizeLevel(input: String?): String = input?.uppercase()?.let {
+        if (it in listOf("LOW", "MEDIUM", "HIGH")) it else "MEDIUM"
     } ?: "MEDIUM"
 
-    private fun normalizeSpeed(input: String?): String = input?.uppercase()?.let { 
-        if (it in listOf("FAST", "MIXED", "SLOW")) it else "MIXED" 
+    private fun normalizeSpeed(input: String?): String = input?.uppercase()?.let {
+        if (it in listOf("FAST", "MIXED", "SLOW")) it else "MIXED"
     } ?: "MIXED"
+
+    private fun normalizeMealType(input: String?): String = input?.uppercase()?.let {
+        if (it in listOf("FAST_CARB", "MIXED", "HIGH_FAT_PROTEIN", "LOW_CARB_PROTEIN_FAT")) it else "MIXED"
+    } ?: "MIXED"
+
+    private fun JSONObject.optBoundedInt(key: String, min: Int, max: Int): Int? {
+        if (!has(key) || isNull(key)) return null
+        val raw = optDouble(key, Double.NaN)
+        if (!raw.isFinite()) return null
+        return raw.toInt().coerceIn(min, max)
+    }
 
     private fun JSONObject.optMacroRange(key: String): MacroRange {
         val obj = optJSONObject(key)
@@ -120,38 +168,39 @@ If glucose context is provided (BG readings and trend):
         return list.filter { it.isNotBlank() }
     }
 
-    private fun computeFpu(fat: Double, protein: Double): Double {
+    private fun computeECarbsEquivalent(fat: Double, protein: Double): Double {
         return roundToHalf((fat * 9.0 + protein * 4.0) / 10.0)
     }
 
     private fun computeRecommendedCarbs(carbs: MacroRange, confidence: String, hiddenRisk: String, manualConf: Boolean): Pair<Double, String> {
         val conf = confidence.uppercase()
         val risk = hiddenRisk.uppercase()
-        
+
         return when {
-            (conf == "LOW" && manualConf) || (conf == "LOW" && risk == "LOW") -> 
+            (conf == "LOW" && manualConf) || (conf == "LOW" && risk == "LOW") ->
                 carbs.min to "Confidence LOW: using minimum to avoid over-bolusing."
-            conf == "LOW" && risk == "HIGH" -> 
+            conf == "LOW" && risk == "HIGH" ->
                 carbs.estimate to "Confidence LOW but risk HIGH: using baseline estimate."
-            conf == "MEDIUM" && risk == "HIGH" -> 
+            conf == "MEDIUM" && risk == "HIGH" ->
                 roundToHalf((carbs.estimate + carbs.max) / 2.0) to "Medium confidence & High Risk: leaning towards max."
-            else -> 
+            else ->
                 carbs.estimate to "Stable estimate applied."
         }
     }
 
     fun parseJsonToResult(json: String): EstimationResult {
         val root = JSONObject(json)
-        
+
         val carbs = root.optMacroRange("carbs_g")
         val protein = root.optMacroRange("protein_g")
         val fat = root.optMacroRange("fat_g")
-        
+
         val confidence = normalizeLevel(root.optString("confidence"))
         val risk = normalizeLevel(root.optString("hidden_carb_risk"))
         val manualConf = root.optBoolean("needs_manual_confirmation", false)
-        
-        val fpu = computeFpu(fat.estimate, protein.estimate)
+
+        val fpuEquivalent = computeECarbsEquivalent(fat.estimate, protein.estimate)
+        val fpuUnits = WarsawFpuCalculator.calculateFpuUnits(fat.estimate, protein.estimate)
         val (recCarbs, recReason) = computeRecommendedCarbs(carbs, confidence, risk, manualConf)
 
         val visibleJson = root.optJSONArray("visible_items")
@@ -163,6 +212,15 @@ If glucose context is provided (BG readings and trend):
             }
         }
 
+        val delayMin = root.optBoundedInt("absorption_delay_min", 0, 240)
+        val durationMin = root.optBoundedInt("absorption_duration_min", 60, WarsawFpuCalculator.MAX_ALLOWED_DURATION_MIN)
+        val mealType = normalizeMealType(root.optString("meal_type", ""))
+        val kineticNote = if (root.has("kinetic_note") && !root.isNull("kinetic_note")) {
+            root.optString("kinetic_note", "").trim()
+        } else {
+            ""
+        }
+
         return EstimationResult(
             description = root.optString("food_name", "Unknown Food"),
             visibleItems = visibleItems,
@@ -170,7 +228,7 @@ If glucose context is provided (BG readings and trend):
             carbs = carbs,
             protein = protein,
             fat = fat,
-            fpuEquivalent = fpu,
+            fpuEquivalent = fpuEquivalent,
             glycemicIndex = normalizeLevel(root.optString("glycemic_index")),
             absorptionSpeed = normalizeSpeed(root.optString("absorption_speed")),
             confidence = confidence,
@@ -180,7 +238,12 @@ If glucose context is provided (BG readings and trend):
             insulinRelevantNotes = root.optJSONArray("insulin_relevant_notes").toStringList(),
             reasoning = root.optString("rationale", "No rationale provided."),
             recommendedCarbsForDose = roundToHalf(recCarbs),
-            recommendedCarbsReason = recReason
+            recommendedCarbsReason = recReason,
+            fpuUnits = fpuUnits,
+            absorptionDelayMin = delayMin,
+            absorptionDurationMin = durationMin,
+            mealType = mealType,
+            kineticNote = kineticNote
         )
     }
 
@@ -203,7 +266,12 @@ If glucose context is provided (BG readings and trend):
             insulinRelevantNotes = emptyList(),
             reasoning = reason,
             recommendedCarbsForDose = 0.0,
-            recommendedCarbsReason = "Error recovery"
+            recommendedCarbsReason = "Error recovery",
+            fpuUnits = 0.0,
+            absorptionDelayMin = null,
+            absorptionDurationMin = null,
+            mealType = "MIXED",
+            kineticNote = ""
         )
     }
 }

@@ -471,4 +471,34 @@
     <string name="aimi_key_export_bg">Export glucose to Health Connect</string>
     <string name="aimi_key_export_help">Off by default. Avoid enabling a second exporter.</string>
     <string name="aimi_key_activity_bg">Context activity target (mg/dL)</string>
+
+    <!-- AIMI FPU / eCarbs (Warsaw method) -->
+    <string name="aimi_fpu_manual_wizard_enabled_title">Manual Fat/Protein (FPU) in Bolus Wizard</string>
+    <string name="aimi_fpu_manual_wizard_enabled_summary">Show manual Fat/Protein input and Warsaw eCarbs toggle in Bolus Wizard.</string>
+    <string name="aimi_fpu_meal_advisor_enabled_title">FPU / eCarbs in Meal Advisor</string>
+    <string name="aimi_fpu_meal_advisor_enabled_summary">Automatically estimate eCarbs from fat and protein in Meal Advisor.</string>
+    <string name="aimi_fpu_use_llm_timing_title">Use AI absorption timing</string>
+    <string name="aimi_fpu_use_llm_timing_summary">Use LLM delay and duration estimates when available, clamped to configured safety limits.</string>
+    <string name="aimi_fpu_default_toggle_on_title">Enable eCarbs by default</string>
+    <string name="aimi_fpu_default_toggle_on_summary">Default state of the eCarbs switch when opening Bolus Wizard or Meal Advisor (off by default for safety).</string>
+    <string name="aimi_fpu_smb_fallback_enabled_title">Soft SMB fallback for unscheduled F/P</string>
+    <string name="aimi_fpu_smb_fallback_enabled_summary">Opt-in: when eCarbs are OFF and fat/protein metadata is present, allow gentle SMB strictly within normal MaxSMB/MaxIOB limits.</string>
+    <string name="aimi_fpu_threshold_title">FPU activation threshold</string>
+    <string name="aimi_fpu_threshold_summary">Minimum FPU (1 FPU = 100 kcal from fat/protein) required before eCarbs are created.</string>
+    <string name="aimi_fpu_factor_percent_title">FPU conversion factor (%)</string>
+    <string name="aimi_fpu_factor_percent_summary">Percentage of classic Warsaw eCarbs (10 g per FPU) to schedule.</string>
+    <string name="aimi_fpu_default_delay_min_title">Default eCarbs delay (min)</string>
+    <string name="aimi_fpu_default_delay_min_summary">Default delay before eCarbs start absorbing when no timing hint is used.</string>
+    <string name="aimi_fpu_default_duration_min_title">Default eCarbs duration (min)</string>
+    <string name="aimi_fpu_default_duration_min_summary">Minimum baseline absorption duration when using the default scale.</string>
+    <string name="aimi_fpu_min_delay_min_title">Minimum eCarbs delay (min)</string>
+    <string name="aimi_fpu_min_delay_min_summary">Lower safety bound for eCarbs start delay.</string>
+    <string name="aimi_fpu_max_delay_min_title">Maximum eCarbs delay (min)</string>
+    <string name="aimi_fpu_max_delay_min_summary">Upper safety bound for eCarbs start delay.</string>
+    <string name="aimi_fpu_min_duration_min_title">Minimum eCarbs duration (min)</string>
+    <string name="aimi_fpu_min_duration_min_summary">Lower safety bound for eCarbs absorption duration.</string>
+    <string name="aimi_fpu_max_duration_min_title">Maximum eCarbs duration (min)</string>
+    <string name="aimi_fpu_max_duration_min_summary">Upper safety bound for eCarbs absorption duration (hard-capped at 480 min).</string>
+    <string name="aimi_fpu_max_ecarbs_grams_title">Maximum eCarbs per meal (g)</string>
+    <string name="aimi_fpu_max_ecarbs_grams_summary">Safety cap on total extended carbs created from fat and protein.</string>
 </resources>

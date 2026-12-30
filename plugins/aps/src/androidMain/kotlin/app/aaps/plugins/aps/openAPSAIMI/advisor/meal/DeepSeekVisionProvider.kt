@@ -23,14 +23,23 @@ class DeepSeekVisionProvider : AIVisionProvider {
             return@withContext FoodAnalysisPrompt.emptyErrorResult("DeepSeek Error", e.message ?: "Unknown error")
         }
     }
-    
+
+    override suspend fun estimateFromText(userDescription: String, apiKey: String, glucoseContext: String?): EstimationResult = withContext(Dispatchers.IO) {
+        try {
+            val responseJson = callDeepSeekAPI(apiKey, null, userDescription, glucoseContext)
+            return@withContext parseResponse(responseJson)
+        } catch (e: Exception) {
+            return@withContext FoodAnalysisPrompt.emptyErrorResult("DeepSeek Error", e.message ?: "Unknown error")
+        }
+    }
+
     private fun bitmapToBase64(bitmap: Bitmap): String {
         val bos = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 70, bos)
         return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
     }
-    
-    private fun callDeepSeekAPI(apiKey: String, base64Image: String, userDescription: String, glucoseContext: String?): String {
+
+    private fun callDeepSeekAPI(apiKey: String, base64Image: String?, userDescription: String, glucoseContext: String?): String {
         val url = URL("https://api.deepseek.com/v1/chat/completions")
         val connection = url.openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = false
@@ -41,12 +50,8 @@ class DeepSeekVisionProvider : AIVisionProvider {
         connection.connectTimeout = 30000
         connection.readTimeout = 45000
 
-        val userPrompt = StringBuilder().apply {
-            if (userDescription.isNotBlank()) append("User description: \"$userDescription\". ")
-            if (glucoseContext != null) append("$glucoseContext. ")
-            append("Analyze this meal image and return JSON only according to the required schema.")
-        }.toString()
-        
+        val userPrompt = FoodAnalysisPrompt.buildUserPrompt(userDescription, glucoseContext, hasImage = base64Image != null)
+
         val jsonBody = JSONObject().apply {
             put("model", "deepseek-v4-pro")
             put("messages", JSONArray().apply {
@@ -56,26 +61,30 @@ class DeepSeekVisionProvider : AIVisionProvider {
                 })
                 put(JSONObject().apply {
                     put("role", "user")
-                    put("content", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("type", "text")
-                            put("text", userPrompt)
-                        })
-                        put(JSONObject().apply {
-                            put("type", "image_url")
-                            put("image_url", JSONObject().apply {
-                                put("url", "data:image/jpeg;base64,$base64Image")
+                    if (base64Image != null) {
+                        put("content", JSONArray().apply {
+                            put(JSONObject().apply {
+                                put("type", "text")
+                                put("text", userPrompt)
+                            })
+                            put(JSONObject().apply {
+                                put("type", "image_url")
+                                put("image_url", JSONObject().apply {
+                                    put("url", "data:image/jpeg;base64,$base64Image")
+                                })
                             })
                         })
-                    })
+                    } else {
+                        put("content", userPrompt)
+                    }
                 })
             })
             put("max_tokens", 2048)
             put("temperature", 0.0)
         }
-        
+
         connection.outputStream.use { it.write(jsonBody.toString().toByteArray()) }
-        
+
         val code = connection.responseCode
         if (code == HttpURLConnection.HTTP_OK) {
             return connection.inputStream.bufferedReader().use { it.readText() }

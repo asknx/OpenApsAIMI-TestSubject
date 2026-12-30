@@ -140,6 +140,25 @@ class AppRouteTest {
     }
 
     @Test
+    fun wizardDialog_withFpuParams_encodesAllExtras() {
+        val route = AppRoute.WizardDialog.createRoute(
+            carbs = 30,
+            notes = "pizza slice",
+            fat = 18.5,
+            protein = 22.0,
+            eCarbsOn = true,
+            eCarbsDelayMin = 90,
+            eCarbsDurationMin = 240
+        )
+        assertThat(route).contains("carbs=30")
+        assertThat(route).contains("fat=18.5")
+        assertThat(route).contains("protein=22.0")
+        assertThat(route).contains("ecarbs_on=true")
+        assertThat(route).contains("ecarbs_delay=90")
+        assertThat(route).contains("ecarbs_dur=240")
+    }
+
+    @Test
     fun pluginContent_embedsIndex() {
         assertThat(AppRoute.PluginContent.createRoute(7)).isEqualTo("plugin_content/7")
     }

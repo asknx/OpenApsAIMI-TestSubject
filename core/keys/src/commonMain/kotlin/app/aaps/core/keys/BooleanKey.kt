@@ -346,6 +346,38 @@ enum class BooleanKey(
     // Barcode Provider
     OApsAIMIUseOpenFoodFacts("aimi_use_openfoodfacts", false, title = TextRef.Literal("Использовать OpenFoodFacts")),
 
+    // AIMI FPU / eCarbs (Warsaw method)
+    AimiFpuManualWizardEnabled(
+        key = "aimi_fpu_manual_wizard_enabled",
+        defaultValue = true,
+        title = KeysStrings.aimi_fpu_manual_wizard_enabled_title,
+        summary = KeysStrings.aimi_fpu_manual_wizard_enabled_summary
+    ),
+    AimiFpuMealAdvisorEnabled(
+        key = "aimi_fpu_meal_advisor_enabled",
+        defaultValue = true,
+        title = KeysStrings.aimi_fpu_meal_advisor_enabled_title,
+        summary = KeysStrings.aimi_fpu_meal_advisor_enabled_summary
+    ),
+    AimiFpuUseLlmTiming(
+        key = "aimi_fpu_use_llm_timing",
+        defaultValue = true,
+        title = KeysStrings.aimi_fpu_use_llm_timing_title,
+        summary = KeysStrings.aimi_fpu_use_llm_timing_summary
+    ),
+    AimiFpuDefaultToggleOn(
+        key = "aimi_fpu_default_toggle_on",
+        defaultValue = false,
+        title = KeysStrings.aimi_fpu_default_toggle_on_title,
+        summary = KeysStrings.aimi_fpu_default_toggle_on_summary
+    ),
+    AimiFpuSmbFallbackEnabled(
+        key = "aimi_fpu_smb_fallback_enabled",
+        defaultValue = false,
+        title = KeysStrings.aimi_fpu_smb_fallback_enabled_title,
+        summary = KeysStrings.aimi_fpu_smb_fallback_enabled_summary
+    ),
+
     // Engineering Mode & Developer Options
     AimiDeveloperOptionsUnlocked("aimi_dev_options_unlocked", false, title = TextRef.Literal("Опции разработчика разблокированы")),
     AimiEngineeringBypassEnabled(

@@ -190,7 +190,7 @@ interface MasterActionExecutor {
      * delay from now used in the user entry (0 = no `Minute` value); [onSuccess] runs after a successful queue
      * submit. The single audited eCarbs path for the wizard, quick-wizard and wear.
      */
-    suspend fun deliverECarbs(carbs: Int, carbsTime: Long, duration: Int, delayMinutes: Int, notes: String?, source: Sources, onError: (Failure) -> Unit, onSuccess: () -> Unit = {})
+    suspend fun deliverECarbs(carbs: Int, carbsTime: Long, duration: Int, delayMinutes: Int, notes: String?, source: Sources, onError: (Failure) -> Unit, onSuccess: () -> Unit = {}, durationMinutes: Int = 0)
 
     sealed interface PrepareResult {
 
@@ -276,6 +276,7 @@ interface MasterActionExecutor {
         val eCarbsGrams: Int = 0,
         val eCarbsDelayMinutes: Int = 0,
         val eCarbsDurationHours: Int = 0,
+        val eCarbsDurationMinutes: Int = 0,
         val profileName: String? = null,
         val source: Sources = Sources.WizardDialog
     )

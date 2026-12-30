@@ -7,6 +7,8 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
 import app.aaps.core.data.model.CarbsType
+import app.aaps.core.data.model.WarsawFpuCalculator
+import app.aaps.core.data.model.WarsawFpuConfig
 import app.aaps.core.data.time.T
 import app.aaps.core.data.ue.Sources
 import app.aaps.core.data.ui.ConfirmationLine
@@ -35,6 +37,7 @@ import app.aaps.core.interfaces.utils.DateUtil
 import app.aaps.core.interfaces.utils.DecimalFormatter
 import app.aaps.core.keys.BooleanKey
 import app.aaps.core.keys.BooleanNonKey
+import app.aaps.core.keys.DoubleKey
 import app.aaps.core.keys.IntKey
 import app.aaps.core.keys.interfaces.Preferences
 import app.aaps.core.objects.constraints.ConstraintObject
@@ -170,9 +173,46 @@ class WizardDialogViewModel(
         return if (last != null && last.timestamp >= dateUtil.now() - maxAge) stored else 100
     }
 
+    private fun readFpuConfig(): WarsawFpuConfig = WarsawFpuConfig(
+        thresholdFpu = preferences.get(DoubleKey.AimiFpuThresholdFpu),
+        factorPercent = preferences.get(IntKey.AimiFpuFactorPercent),
+        defaultDelayMin = preferences.get(IntKey.AimiFpuDefaultDelayMin),
+        defaultDurationMin = preferences.get(IntKey.AimiFpuDefaultDurationMin),
+        minDelayMin = preferences.get(IntKey.AimiFpuMinDelayMin),
+        maxDelayMin = preferences.get(IntKey.AimiFpuMaxDelayMin),
+        minDurationMin = preferences.get(IntKey.AimiFpuMinDurationMin),
+        maxDurationMin = preferences.get(IntKey.AimiFpuMaxDurationMin),
+        maxECarbsGrams = preferences.get(IntKey.AimiFpuMaxECarbsGrams),
+        useLlmTiming = preferences.get(BooleanKey.AimiFpuUseLlmTiming)
+    ).sanitize()
+
+    private fun buildEffectiveNotes(state: WizardDialogUiState): String {
+        val usingFpuECarbs = state.fpuSectionEnabled && state.fpuECarbsEnabled && state.eCarbs > 0
+        return when {
+            usingFpuECarbs ->
+                WarsawFpuCalculator.formatECarbsNote(state.fatGrams, state.proteinGrams, state.notes)
+            state.fatGrams > 0.0 || state.proteinGrams > 0.0 ->
+                WarsawFpuCalculator.formatFatProteinMetadata(state.fatGrams, state.proteinGrams, state.notes)
+            else -> state.notes
+        }
+    }
+
     private suspend fun initialize() {
         val initialCarbs = savedStateHandle.get<String>("carbs")?.toIntOrNull()
         val initialNotes = savedStateHandle.get<String>("notes")
+        val initialFat = savedStateHandle.get<String>("fat")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val initialProtein = savedStateHandle.get<String>("protein")?.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val initialECarbsOnArg = savedStateHandle.get<String>("ecarbs_on")?.lowercase()?.toBooleanStrictOrNull()
+        val initialDelayOverride = savedStateHandle.get<String>("ecarbs_delay")?.toIntOrNull()?.takeIf { it >= 0 }
+        val initialDurationOverride = savedStateHandle.get<String>("ecarbs_dur")?.toIntOrNull()?.takeIf { it > 0 }
+
+        val fpuSectionEnabled = preferences.get(BooleanKey.AimiFpuManualWizardEnabled)
+        val fpuConfig = readFpuConfig()
+        val initialFpuEnabled = if (fpuSectionEnabled) {
+            initialECarbsOnArg ?: preferences.get(BooleanKey.AimiFpuDefaultToggleOn)
+        } else {
+            false
+        }
 
         val profileStore = profileRepository.profile.value ?: return
 
@@ -251,7 +291,20 @@ class WizardDialogViewModel(
                 bgAgeMinutes = bgAgeMinutes,
                 // Initial IOB display
                 totalIOB = -totalIOB,
-                forcedRecordOnly = forcedRecordOnly
+                forcedRecordOnly = forcedRecordOnly,
+                // Manual FPU / eCarbs
+                fpuSectionEnabled = fpuSectionEnabled,
+                fatGrams = initialFat,
+                proteinGrams = initialProtein,
+                fpuECarbsEnabled = initialFpuEnabled,
+                fpuDelayOverrideMin = initialDelayOverride,
+                fpuDurationOverrideMin = initialDurationOverride,
+                fpuThresholdFpu = fpuConfig.thresholdFpu,
+                fpuMaxECarbsGrams = fpuConfig.maxECarbsGrams,
+                fpuMinDelayMin = fpuConfig.minDelayMin,
+                fpuMaxDelayMin = fpuConfig.maxDelayMin,
+                fpuMinDurationMin = fpuConfig.minDurationMin,
+                fpuMaxDurationMin = fpuConfig.maxDurationMin
             )
         }
 
@@ -304,7 +357,68 @@ class WizardDialogViewModel(
     }
 
     fun updateCarbsType(value: CarbsType) {
-        _uiState.update { it.copy(carbsType = value) }
+        _uiState.update { state ->
+            if (value != CarbsType.BREAD && state.fpuECarbsEnabled) {
+                state.copy(
+                    carbsType = value,
+                    fpuECarbsEnabled = false,
+                    fpuDisabledByPresetHint = true,
+                    fpuPresetConflictHint = false
+                )
+            } else {
+                state.copy(
+                    carbsType = value,
+                    fpuDisabledByPresetHint = if (value == CarbsType.BREAD) false else state.fpuDisabledByPresetHint,
+                    fpuPresetConflictHint = false
+                )
+            }
+        }
+        recalculate()
+    }
+
+    fun updateFatGrams(value: Double) {
+        val clamped = WarsawFpuCalculator.sanitizeGrams(value).coerceAtMost(500.0)
+        _uiState.update { it.copy(fatGrams = clamped) }
+        recalculate()
+    }
+
+    fun updateProteinGrams(value: Double) {
+        val clamped = WarsawFpuCalculator.sanitizeGrams(value).coerceAtMost(500.0)
+        _uiState.update { it.copy(proteinGrams = clamped) }
+        recalculate()
+    }
+
+    fun toggleFpuECarbs(enabled: Boolean) {
+        _uiState.update { state ->
+            if (enabled && state.carbsType != CarbsType.BREAD) {
+                state.copy(
+                    fpuECarbsEnabled = true,
+                    carbsType = CarbsType.BREAD,
+                    fpuPresetConflictHint = true,
+                    fpuDisabledByPresetHint = false
+                )
+            } else {
+                state.copy(
+                    fpuECarbsEnabled = enabled,
+                    fpuPresetConflictHint = false,
+                    fpuDisabledByPresetHint = false
+                )
+            }
+        }
+        recalculate()
+    }
+
+    fun updateFpuDelayOverride(minutes: Int) {
+        val cfg = readFpuConfig()
+        val clamped = WarsawFpuCalculator.clampDelayMinutes(minutes, cfg)
+        _uiState.update { it.copy(fpuDelayOverrideMin = clamped) }
+        recalculate()
+    }
+
+    fun updateFpuDurationOverride(minutes: Int) {
+        val cfg = readFpuConfig()
+        val clamped = WarsawFpuCalculator.clampDurationMinutes(minutes, cfg)
+        _uiState.update { it.copy(fpuDurationOverrideMin = clamped) }
         recalculate()
     }
 
@@ -386,6 +500,8 @@ class WizardDialogViewModel(
         val useTrend = preferences.get(BooleanNonKey.WizardIncludeTrend)
         val useCOB = preferences.get(BooleanNonKey.WizardIncludeCob)
         val useBolusAdvisor = preferences.get(BooleanKey.OverviewUseBolusAdvisor)
+        val fpuSectionEnabled = preferences.get(BooleanKey.AimiFpuManualWizardEnabled)
+        val fpuConfig = readFpuConfig()
         // The slider holds a per bolus percentage that is never stored, so dismissing the sheet must
         // not overwrite it. Take the stored value only when the sheet actually changed it, and put it
         // through the same stale data check the dialog started with.
@@ -401,7 +517,15 @@ class WizardDialogViewModel(
                 useTrend = useTrend,
                 useCOB = useCOB,
                 useBolusAdvisor = useBolusAdvisor,
-                percentage = percentage ?: it.percentage
+                percentage = percentage ?: it.percentage,
+                fpuSectionEnabled = fpuSectionEnabled,
+                fpuECarbsEnabled = if (fpuSectionEnabled) it.fpuECarbsEnabled else false,
+                fpuThresholdFpu = fpuConfig.thresholdFpu,
+                fpuMaxECarbsGrams = fpuConfig.maxECarbsGrams,
+                fpuMinDelayMin = fpuConfig.minDelayMin,
+                fpuMaxDelayMin = fpuConfig.maxDelayMin,
+                fpuMinDurationMin = fpuConfig.minDurationMin,
+                fpuMaxDurationMin = fpuConfig.maxDurationMin
             )
         }
         recalculateSuspend()
@@ -451,10 +575,27 @@ class WizardDialogViewModel(
             cobInfo.displayCob?.let { cob = it }
         }
 
-        // Carbs type split: effective carbs for wizard, eCarbs for later scheduling
-        val carbsType = state.carbsType
+        // Carbs type split vs manual FPU (mutually exclusive — never stack both)
+        val fpuConfig = readFpuConfig()
+        val useManualFpu = state.fpuSectionEnabled && state.fpuECarbsEnabled
+        val fpuResult = WarsawFpuCalculator.calculate(
+            fatGrams = state.fatGrams,
+            proteinGrams = state.proteinGrams,
+            config = if (state.fpuDelayOverrideMin != null || state.fpuDurationOverrideMin != null) {
+                fpuConfig.copy(useLlmTiming = true)
+            } else {
+                fpuConfig
+            },
+            llmDelayMin = state.fpuDelayOverrideMin,
+            llmDurationMin = state.fpuDurationOverrideMin
+        )
+        val carbsType = if (useManualFpu) CarbsType.BREAD else state.carbsType
         val effectiveCarbs = carbsType.carbsNow(state.carbs)
-        val eCarbs = carbsType.eCarbs(state.carbs)
+        val eCarbs = if (useManualFpu) fpuResult.eCarbsGrams else carbsType.eCarbs(state.carbs)
+        val baseECarbsDelay = if (useManualFpu) fpuResult.delayMinutes else carbsType.eCarbsDelayMinutes
+        val eCarbsDurationHours = if (useManualFpu) 0 else carbsType.eCarbsDurationHours
+        val eCarbsDurationMinutes = if (useManualFpu && eCarbs > 0) fpuResult.durationMinutes else 0
+        val effectiveDelayResult = WarsawFpuCalculator.effectiveDelayMinutes(baseECarbsDelay, state.carbTime)
 
         // Carbs constraint check (on effective carbs only)
         val carbsAfterConstraint = constraintChecker.applyCarbsConstraints(ConstraintObject(effectiveCarbs, aapsLogger)).value()
@@ -526,12 +667,24 @@ class WizardDialogViewModel(
                 targetBGLow = 0.0, // not exposed directly
                 targetBGHigh = 0.0,
                 hasResult = true,
-                okVisible = w.data.calculatedTotalInsulin > 0.0 || carbsAfterConstraint > 0,
+                okVisible = w.data.calculatedTotalInsulin > 0.0 || carbsAfterConstraint > 0 || eCarbs > 0,
                 hasTempTarget = hasTT,
                 effectiveCarbs = effectiveCarbs,
                 eCarbs = eCarbs,
-                eCarbsDelayMinutes = carbsType.eCarbsDelayMinutes,
-                eCarbsDurationHours = carbsType.eCarbsDurationHours
+                eCarbsDelayMinutes = effectiveDelayResult.effectiveDelayMin,
+                eCarbsDurationHours = eCarbsDurationHours,
+                eCarbsDurationMinutes = eCarbsDurationMinutes,
+                eCarbsDelayClampedToZero = eCarbs > 0 && effectiveDelayResult.wasClampedToZero,
+                fpuUnits = fpuResult.fpuUnits,
+                fpuKcal = fpuResult.kcalFromFatProtein,
+                fpuBelowThreshold = fpuResult.belowThreshold,
+                fpuClampedToMax = fpuResult.wasClampedToMax,
+                fpuThresholdFpu = fpuConfig.thresholdFpu,
+                fpuMaxECarbsGrams = fpuConfig.maxECarbsGrams,
+                fpuMinDelayMin = fpuConfig.minDelayMin,
+                fpuMaxDelayMin = fpuConfig.maxDelayMin,
+                fpuMinDurationMin = fpuConfig.minDurationMin,
+                fpuMaxDurationMin = fpuConfig.maxDurationMin
             )
         }
     }
@@ -543,12 +696,14 @@ class WizardDialogViewModel(
 
     fun getConfirmationSummary(): List<ConfirmationLine> {
         val state = uiState.value
+        val delay = WarsawFpuCalculator.effectiveDelayMinutes(state.eCarbsDelayMinutes, 0).effectiveDelayMin
         return wizard?.buildConfirmationLines(
             advisor = false,
             eCarbsGrams = state.eCarbs,
-            eCarbsDelayMinutes = state.eCarbsDelayMinutes + state.carbTime,
+            eCarbsDelayMinutes = delay,
             eCarbsDurationHours = state.eCarbsDurationHours,
-            forcedRecordOnly = state.forcedRecordOnly
+            forcedRecordOnly = state.forcedRecordOnly,
+            eCarbsDurationMinutes = state.eCarbsDurationMinutes
         ) ?: emptyList()
     }
 
@@ -560,8 +715,9 @@ class WizardDialogViewModel(
      */
     fun recordOnly() {
         val state = uiState.value
+        val effectiveNotes = buildEffectiveNotes(state)
         appScope.launch {
-            wizard?.executeNormal(
+            wizard?.apply { notes = effectiveNotes }?.executeNormal(
                 // ShowDeliveryError is the full screen BOLUS_ERROR alarm, so a command dropped on purpose takes the
                 // plain dialog instead. The record-only path should never see one (it writes straight to the
                 // database and never queues a pump command), but the guard is one line and the alarm is not.
@@ -570,9 +726,10 @@ class WizardDialogViewModel(
                     else _sideEffect.tryEmit(SideEffect.ShowDeliveryError(failure.comment))
                 },
                 eCarbsGrams = state.eCarbs,
-                eCarbsDelayMinutes = state.eCarbsDelayMinutes + state.carbTime,
+                eCarbsDelayMinutes = state.eCarbsDelayMinutes.coerceAtLeast(0),
                 eCarbsDurationHours = state.eCarbsDurationHours,
-                forcedRecordOnly = true
+                forcedRecordOnly = true,
+                eCarbsDurationMinutes = state.eCarbsDurationMinutes
             )
         }
     }
@@ -593,14 +750,19 @@ class WizardDialogViewModel(
      */
     fun deliverManualWizard() {
         val state = uiState.value
-        val effectiveCarbs = state.carbsType.carbsNow(state.carbs)
+        val useManualFpu = state.fpuSectionEnabled && state.fpuECarbsEnabled
+        val effectiveCarbs = if (useManualFpu) state.carbs else state.carbsType.carbsNow(state.carbs)
+        val effectiveNotes = buildEffectiveNotes(state)
         // null → recompute on the master's active profile (index 0 = "Active"); else the selected stored profile by name.
         val profileName = if (state.selectedProfileIndex == 0) null else state.profileNames.getOrNull(state.selectedProfileIndex)
         val inputs = MasterActionExecutor.WizardInputs(
             bg = state.bg, carbs = effectiveCarbs, percentage = state.percentage, directCorrection = state.directCorrection,
             carbTime = state.carbTime, useBg = state.useBg, useCob = state.useCOB, useIob = state.useIOB,
-            useTt = state.useTT, useTrend = state.useTrend, alarm = state.alarmChecked, notes = state.notes,
-            eCarbsGrams = state.eCarbs, eCarbsDelayMinutes = state.eCarbsDelayMinutes + state.carbTime, eCarbsDurationHours = state.eCarbsDurationHours,
+            useTt = state.useTT, useTrend = state.useTrend, alarm = state.alarmChecked, notes = effectiveNotes,
+            eCarbsGrams = state.eCarbs,
+            eCarbsDelayMinutes = state.eCarbsDelayMinutes.coerceAtLeast(0),
+            eCarbsDurationHours = state.eCarbsDurationHours,
+            eCarbsDurationMinutes = state.eCarbsDurationMinutes,
             profileName = profileName
         )
         val label = rh.gs(CoreUiStrings.clientcontrol_action_deliver_bolus)

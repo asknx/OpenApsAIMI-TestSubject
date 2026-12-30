@@ -198,13 +198,22 @@ class FatSecretService @Inject constructor(
         val calories = serving?.optDouble("calories", 0.0) ?: food.optDouble("calories", 0.0)
         val servingDesc = serving?.optString("serving_description", "100g") ?: "100g"
 
+        val metricAmount = serving?.optDouble("metric_serving_amount")?.takeIf { it.isFinite() && it > 0.0 }
+        val metricUnit = serving?.optString("metric_serving_unit", "")?.trim()?.lowercase() ?: ""
+        val servingGrams = when {
+            metricAmount != null && metricUnit in listOf("g", "ml", "г", "мл") -> metricAmount
+            metricAmount != null && metricUnit in listOf("kg", "l", "кг", "л") -> metricAmount * 1000.0
+            else -> extractServingWeightGrams(servingDesc).takeIf { it > 0.0 }
+        }
+
         return ProductInfo(
             name = name,
-            carbs = carbs,
-            protein = protein,
-            fat = fat,
-            calories = calories,
-            servingDescription = servingDesc
+            carbs = if (carbs.isFinite()) carbs.coerceAtLeast(0.0) else 0.0,
+            protein = if (protein.isFinite()) protein.coerceAtLeast(0.0) else 0.0,
+            fat = if (fat.isFinite()) fat.coerceAtLeast(0.0) else 0.0,
+            calories = if (calories.isFinite()) calories.coerceAtLeast(0.0) else 0.0,
+            servingDescription = servingDesc,
+            servingGrams = servingGrams
         )
     }
 
@@ -239,6 +248,8 @@ class FatSecretService @Inject constructor(
         val protein: Double,
         val fat: Double,
         val calories: Double,
-        val servingDescription: String
+        val servingDescription: String,
+        val servingGrams: Double? = null,
+        val packageGrams: Double? = null
     )
 }

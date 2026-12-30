@@ -391,6 +391,31 @@ fun NavGraphBuilder.appNavGraph(
                 type = NavType.StringType
                 nullable = true
                 defaultValue = null
+            },
+            navArgument("fat") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
+            navArgument("protein") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
+            navArgument("ecarbs_on") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
+            navArgument("ecarbs_delay") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
+            },
+            navArgument("ecarbs_dur") {
+                type = NavType.StringType
+                nullable = true
+                defaultValue = null
             }
         )
     ) {

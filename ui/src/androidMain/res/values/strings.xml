@@ -382,4 +382,17 @@
     <string name="cal_precheck_mark_sensor_change">Mark sensor change</string>
     <string name="graph_therapy_event_bg_with_note" comment="Shown when the user taps a BG check in the overview graph. %1$s = glucose with its unit, %2$s = the note the user wrote. Example: 6.1 mmol/L, before lunch">%1$s, %2$s</string>
 
+    <!-- Manual Fat/Protein (Warsaw FPU / eCarbs) in Bolus Wizard -->
+    <string name="wizard_fpu_toggle">Add eCarbs (Fat/Protein)</string>
+    <string name="wizard_fpu_fat_label">Fat</string>
+    <string name="wizard_fpu_protein_label">Protein</string>
+    <string name="wizard_fpu_delay_label">Delay (min)</string>
+    <string name="wizard_fpu_duration_label">Duration (min)</string>
+    <string name="wizard_fpu_summary">FPU: %1$.1f (%2$d kcal) • eCarbs %3$d g / %4$d min (+%5$d min)</string>
+    <string name="wizard_fpu_below_threshold">FPU %1$.1f below threshold (%2$.1f) — no eCarbs</string>
+    <string name="wizard_fpu_clamped_max">eCarbs capped at max %1$d g</string>
+    <string name="wizard_fpu_delay_clamped_zero">Meal is in the past: eCarbs delay clamped to 0 min</string>
+    <string name="wizard_fpu_preset_reset_hint">Meal preset reset to Bread to avoid double counting with FPU eCarbs</string>
+    <string name="wizard_fpu_preset_disabled_fpu">FPU eCarbs disabled while Cake/Pizza preset is active</string>
+
 </resources>

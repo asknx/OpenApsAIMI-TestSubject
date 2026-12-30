@@ -396,6 +396,8 @@ class DetermineBasalaimiSMB2 @Inject constructor(
     private val EPS_FALL = 0.3      // mg/dL/5min : seuil de baisse
     private val EPS_ACC  = 0.2      // mg/dL/5min : seuil d'écart short vs long
     private var lateFatRiseFlag: Boolean = false
+    private var hasActiveOrFutureAimiECarbs: Boolean = false
+    private var aimiECarbsTailGrams: Double = 0.0
     // — Hystérèse anti-pompage —
     private val HYPO_RELEASE_MARGIN   = 5.0      // mg/dL au-dessus du seuil
     private val HYPO_RELEASE_HOLD_MIN = 5        // minutes à rester > seuil+margin
@@ -3299,10 +3301,14 @@ class DetermineBasalaimiSMB2 @Inject constructor(
 
         if (result < 0.0f) result = 0.0f
         if (iob <= 0.1 && bg > 120 && delta >= 2 && result == 0.0f) result = 0.1f
-        // + déclencheur spécifique montée tardive
-        if (lateFatRiseFlag && result == 0.0f && bg > 130 && delta >= 1.0f) {
-            result = 0.1f
-        }
+        // Anti-stacking: never add the 0.1 U late-fat floor while [AIMI_ECARBS] is active or scheduled in the future.
+        result = applyLateFatSmbFloor(
+            currentResult = result,
+            lateFatRiseFlag = lateFatRiseFlag,
+            hasActiveOrFutureECarbs = hasActiveOrFutureAimiECarbs,
+            bg = bg,
+            delta = delta
+        )
         return result
     }
 
@@ -3341,15 +3347,20 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         maxSMB: Double,
         lastBolusTimeMs: Long?,           // null si inconnu
         mealFlags: MealFlags,
+        hasActiveOrFutureECarbs: Boolean = false,
+        hasOptInFatProteinMetadata: Boolean = false,
         nowMs: Long = dateUtil.now()      // ou System.currentTimeMillis()
     ): Boolean {
+        if (hasActiveOrFutureECarbs) return false
         val hoursSinceBolus = lastBolusTimeMs?.let { (nowMs - it) / 3_600_000.0 } ?: Double.POSITIVE_INFINITY
         val rising = delta >= 1.0 && (shortAvgDelta >= 0.5 || longAvgDelta >= 0.3)
         val highish = bg > 130 || predictedBg > 140
         val lowIOB  = iob < maxSMB
         val noMeal  = !(mealFlags.mealTime || mealFlags.bfastTime || mealFlags.lunchTime
             || mealFlags.dinnerTime || mealFlags.highCarbTime)
-        return noMeal && hoursSinceBolus in 2.0..7.0 && rising && highish && lowIOB && cob <= 1.0
+        val standardTrigger = noMeal && hoursSinceBolus in 2.0..7.0 && rising && highish && lowIOB && cob <= 1.0
+        val optInMetadataTrigger = hasOptInFatProteinMetadata && rising && highish && lowIOB && cob <= 1.0
+        return standardTrigger || optInMetadataTrigger
     }
 
 
@@ -4079,7 +4090,8 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         combinedDeltaLocal: Float, glucoseStatusLocal: GlucoseStatusAIMI,
         pumpAgeDaysLocal: Float, modelcalLocal: Double, profileCurrentBasalLocal: Double,
         isConfirmedHighRise: Boolean = false,
-        exerciseInsulinLockout: Boolean = false
+        exerciseInsulinLockout: Boolean = false,
+        hasActiveOrFutureECarbs: Boolean = false
     ): SmbInstructionExecutor.Result {
         return SmbInstructionExecutor.execute(
             SmbInstructionExecutor.Input(
@@ -4110,6 +4122,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
                 sportTime = sportTime || exerciseInsulinLockout,
                 exerciseInsulinLockout = exerciseInsulinLockout,
                 lateFatRiseFlag = lateFatRiseFlag,
+                hasActiveOrFutureECarbs = hasActiveOrFutureECarbs,
                 highCarbRunTime = highCarbrunTime, threshold = threshold,
                 dateUtil = dateUtil, currentTime = currentTime,
                 windowSinceDoseInt = windowSinceDoseInt, currentInterval = intervalsmb,
@@ -6069,7 +6082,39 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         // Heure du dernier bolus : iob_data est bien disponible ici
         val lastBolusTimeMs: Long? = iob_data.lastBolusTime.takeIf { it > 0L }
 
-        val lateFatRiseFlag  = isLateFatProteinRise(
+        // Query unexpanded CA rows because AppRepository.expandCarbs() does not copy notes onto 15-min ticks.
+        val eCarbsLookbackStart = systemTime - 14 * 3_600_000L
+        val unexpandedCarbs = runCatching {
+            runBlocking { persistenceLayer.getCarbsFromTimeNotExpanded(eCarbsLookbackStart, true) }
+        }.getOrDefault(emptyList())
+        this.hasActiveOrFutureAimiECarbs = app.aaps.core.data.model.WarsawFpuCalculator.hasActiveOrFutureECarbs(
+            carbs = unexpandedCarbs,
+            nowMs = systemTime,
+            requireMarker = true
+        )
+        this.aimiECarbsTailGrams = app.aaps.core.data.model.WarsawFpuCalculator.remainingFutureTailGrams(
+            carbs = unexpandedCarbs.filter { app.aaps.core.data.model.WarsawFpuCalculator.hasECarbsMarker(it.notes) },
+            nowMs = systemTime
+        )
+        val fpFallbackEnabled = preferences.get(BooleanKey.AimiFpuSmbFallbackEnabled)
+        val hasOptInFpMetadata = hasOptInFatProteinMetadata(
+            unexpandedCarbs = unexpandedCarbs,
+            nowMs = systemTime,
+            fallbackEnabled = fpFallbackEnabled,
+            hasActiveOrFutureECarbs = this.hasActiveOrFutureAimiECarbs
+        )
+        if (this.hasActiveOrFutureAimiECarbs) {
+            consoleLog.add(
+                String.format(
+                    java.util.Locale.US,
+                    "AIMI eCarbs anti-stacking active (remaining tail=%.1fg): suppressing lateFatRise heuristics.",
+                    this.aimiECarbsTailGrams
+                )
+            )
+        }
+
+        // Update class field (previously shadowed by local `val lateFatRiseFlag`).
+        this.lateFatRiseFlag = isLateFatProteinRise(
             bg = bg,
             predictedBg = predictedBg.toDouble(),
             delta = delta.toDouble(),
@@ -6079,7 +6124,10 @@ class DetermineBasalaimiSMB2 @Inject constructor(
             cob = cob.toDouble(),
             maxSMB = maxSMB,
             lastBolusTimeMs = lastBolusTimeMs,
-            mealFlags = mealFlags
+            mealFlags = mealFlags,
+            hasActiveOrFutureECarbs = this.hasActiveOrFutureAimiECarbs,
+            hasOptInFatProteinMetadata = hasOptInFpMetadata,
+            nowMs = systemTime
         )
         // tdd7P already hoisted to start of function
         var tdd24Hrs = runBlocking { tddCalculator.calculateDaily(-24, 0)?.totalAmount?.toFloat() } ?: 0.0f
@@ -6851,7 +6899,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
             sens = sens, tp = tp.toFloat(), variableSensitivity = variableSensitivity,
             target_bg = target_bg, predictedBg = predictedBg, eventualBG = eventualBG,
             isMealAdvisorOneShot = isMealAdvisorOneShot, mealData = mealData,
-            pkpdRuntime = pkpdRuntime, sportTime = sportTime, lateFatRiseFlag = lateFatRiseFlag,
+            pkpdRuntime = pkpdRuntime, sportTime = sportTime, lateFatRiseFlag = this.lateFatRiseFlag,
             highCarbrunTime = highCarbrunTime, threshold = threshold,
             currentTime = currentTime, windowSinceDoseInt = windowSinceDoseInt,
             intervalsmb = intervalsmb, insulinStep = pumpCaps.bolusStep.toFloat(),
@@ -6862,7 +6910,8 @@ class DetermineBasalaimiSMB2 @Inject constructor(
             pumpAgeDaysLocal = pumpAgeDays, modelcalLocal = modelcal.toDouble(),
             profileCurrentBasalLocal = profile_current_basal,
             isConfirmedHighRise = isConfirmedHighRiseLocal,
-            exerciseInsulinLockout = exerciseInsulinLockoutActive
+            exerciseInsulinLockout = exerciseInsulinLockoutActive,
+            hasActiveOrFutureECarbs = this.hasActiveOrFutureAimiECarbs
         )
 
         predictedSMB = smbExecution.predictedSmb
@@ -9053,6 +9102,50 @@ enum class AutodriveState {
     IDLE,
     WATCHING,
     ENGAGED
+}
+
+/**
+ * Pure anti-stacking floor helper for late fat/protein SMB.
+ * Never adds the 0.1 U floor while an `[AIMI_ECARBS]` window is active or scheduled in the future.
+ */
+internal fun applyLateFatSmbFloor(
+    currentResult: Float,
+    lateFatRiseFlag: Boolean,
+    hasActiveOrFutureECarbs: Boolean,
+    bg: Double,
+    delta: Float
+): Float {
+    if (hasActiveOrFutureECarbs) return currentResult
+    return if (lateFatRiseFlag && currentResult == 0.0f && bg > 130.0 && delta >= 1.0f) {
+        0.1f
+    } else {
+        currentResult
+    }
+}
+
+/**
+ * Opt-in fallback detector when `eCarbs = OFF` and meals carry `[F/P: Xg/Yg]` metadata only.
+ * Always returns `false` when [fallbackEnabled] is `false` (default) or when any active/future
+ * `[AIMI_ECARBS]` entry exists.
+ */
+internal fun hasOptInFatProteinMetadata(
+    unexpandedCarbs: List<app.aaps.core.data.model.CA>,
+    nowMs: Long,
+    fallbackEnabled: Boolean,
+    hasActiveOrFutureECarbs: Boolean
+): Boolean {
+    if (!fallbackEnabled || hasActiveOrFutureECarbs) return false
+    val minAgeMs = 60L * 60_000L // 1 hour after meal
+    val maxAgeMs = 7L * 3_600_000L // 7 hours after meal
+    return unexpandedCarbs.any { ca ->
+        if (!ca.isValid) return@any false
+        val ageMs = nowMs - ca.timestamp
+        if (ageMs !in minAgeMs..maxAgeMs) return@any false
+        if (app.aaps.core.data.model.WarsawFpuCalculator.hasECarbsMarker(ca.notes)) return@any false
+        val (fat, protein) = app.aaps.core.data.model.WarsawFpuCalculator.parseFatProteinMetadata(ca.notes)
+            ?: return@any false
+        app.aaps.core.data.model.WarsawFpuCalculator.calculateFpuUnits(fat, protein) >= 1.0
+    }
 }
 
 

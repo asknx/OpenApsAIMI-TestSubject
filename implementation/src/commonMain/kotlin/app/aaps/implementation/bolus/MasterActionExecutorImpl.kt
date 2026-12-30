@@ -136,6 +136,7 @@ class MasterActionExecutorImpl(
         val eCarbsGrams: Int = 0,
         val eCarbsDelayMinutes: Int = 0,
         val eCarbsDurationHours: Int = 0,
+        val eCarbsDurationMinutes: Int = 0,
         // Batch extension: a FIXED prepare may carry a temp target + a record-only flag/insulin/back-date,
         // delivered together in [confirm] (decision-B order). Null/false for a plain fixed or wizard prepare.
         val tempTarget: BatchAction.TempTarget? = null,
@@ -388,10 +389,10 @@ class MasterActionExecutorImpl(
         // Nothing to deliver (e.g. BG below target + high IOB, no carbs): reject so the caller shows the standard
         // "no insulin required" instead of an empty confirmation. The guard lives here so every surface that recomputes
         // through this path — phone wizard dialog, client relay, watch — gets it (it was previously only in the wear handler).
-        if (wizard.calculatedTotalInsulin <= 0.0 && wizard.carbs <= 0)
+        if (wizard.calculatedTotalInsulin <= 0.0 && wizard.carbs <= 0 && inputs.eCarbsGrams <= 0)
             return refused(rh.gs(CoreUiStrings.wizard_no_insulin_required))
         // A limit that leaves no insulin at all, and there are no carbs either: nothing would be given.
-        if (capped && insulinAfterConstraints <= 0.0 && wizard.carbs <= 0)
+        if (capped && insulinAfterConstraints <= 0.0 && wizard.carbs <= 0 && inputs.eCarbsGrams <= 0)
             return refused(rh.gs(CoreUiStrings.wizard_constraint_bolus_size, wizard.calculatedTotalInsulin))
         // Carbs only: nothing goes to the pump, so nothing to hold back.
         val givesInsulin = baseInsulin > 0.0
@@ -410,6 +411,7 @@ class MasterActionExecutorImpl(
                 eCarbsGrams = inputs.eCarbsGrams,
                 eCarbsDelayMinutes = inputs.eCarbsDelayMinutes,
                 eCarbsDurationHours = inputs.eCarbsDurationHours,
+                eCarbsDurationMinutes = inputs.eCarbsDurationMinutes,
                 caller = caller,
                 requiredRole = ClientRole.MealAssistant,
                 smbPause = pause.takeIf { givesInsulin }
@@ -427,7 +429,8 @@ class MasterActionExecutorImpl(
                 advisor = false,
                 eCarbsGrams = inputs.eCarbsGrams,
                 eCarbsDelayMinutes = inputs.eCarbsDelayMinutes,
-                eCarbsDurationHours = inputs.eCarbsDurationHours
+                eCarbsDurationHours = inputs.eCarbsDurationHours,
+                eCarbsDurationMinutes = inputs.eCarbsDurationMinutes
             ),
             advisorApplies = advisorApplies,
             advisorLines = if (advisorApplies) wizard.buildConfirmationLines(advisor = true) else emptyList(),
@@ -725,7 +728,7 @@ class MasterActionExecutorImpl(
             // delivered above; the extended portion is scheduled here, mirroring the wizard path's carbs2 delivery.
             if (p.eCarbsGrams > 0) {
                 val eCarbsTime = dateUtil.now() + T.mins(p.eCarbsDelayMinutes.toLong()).msecs()
-                deliverECarbs(p.eCarbsGrams, eCarbsTime, p.eCarbsDurationHours, p.eCarbsDelayMinutes, notes, source, wrapped)
+                deliverECarbs(p.eCarbsGrams, eCarbsTime, p.eCarbsDurationHours, p.eCarbsDelayMinutes, notes, source, wrapped, durationMinutes = p.eCarbsDurationMinutes)
             }
             if (tt != null && !raising && accepted) applyTempTarget(tt, source)
             // Insulin activation re-applies the active profile with the new insulin — run BEFORE any explicit PS
@@ -777,6 +780,7 @@ class MasterActionExecutorImpl(
         var eventTime = currentTime
         var carbs2 = 0
         var duration = 0
+        var durationMinutes = 0
         var eCarbsDelay = 0
         val qwe = p.entry
         if (qwe != null) {
@@ -790,10 +794,11 @@ class MasterActionExecutorImpl(
         } else if (p.eCarbsGrams > 0) {
             // Manual wizard from a client (no QuickWizardEntry): the eCarbs split travels in PendingBolus so the
             // extended-carbs portion is still scheduled on the master — matching the phone's executeNormal.
-            eCarbsDelay = p.eCarbsDelayMinutes
+            eCarbsDelay = p.eCarbsDelayMinutes.coerceAtLeast(0)
             eventTime += (eCarbsDelay * 60000)
             carbs2 = p.eCarbsGrams
             duration = p.eCarbsDurationHours
+            durationMinutes = p.eCarbsDurationMinutes
         }
         // Super-bolus (a quick-wizard with useSuperBolus): write the SUPER_BOLUS mode change before the
         // bolus, driven off the CONSUMED entry — never the shared `pending` slot, which a stale unconfirmed
@@ -830,7 +835,7 @@ class MasterActionExecutorImpl(
             correctedInsulin, p.carbs, carbTimeOffset.toInt(), p.bcr?.glucoseValue, correctedBcr, notes, source, onError,
             withEatReminder(useAlarm && p.carbs > 0, carbTimeOffset.toInt(), onSuccess)
         )
-        if (carbs2 > 0) deliverECarbs(carbs2, eventTime, duration, eCarbsDelay, notes, source, onError)
+        if (carbs2 > 0) deliverECarbs(carbs2, eventTime, duration, eCarbsDelay, notes, source, onError, durationMinutes = durationMinutes)
         p.entry?.markAsUsed()
         return MasterActionExecutor.ConfirmResult.Delivered
     }
@@ -1606,23 +1611,24 @@ class MasterActionExecutorImpl(
         }
     }
 
-    override suspend fun deliverECarbs(carbs: Int, carbsTime: Long, duration: Int, delayMinutes: Int, notes: String?, source: Sources, onError: (MasterActionExecutor.Failure) -> Unit, onSuccess: () -> Unit) {
+    override suspend fun deliverECarbs(carbs: Int, carbsTime: Long, duration: Int, delayMinutes: Int, notes: String?, source: Sources, onError: (MasterActionExecutor.Failure) -> Unit, onSuccess: () -> Unit, durationMinutes: Int) {
         // Funnel straight through the shared core (not via deliver) so the UEL is logged exactly once with
         // the eCarbs Timestamp; routing via deliver would re-log [Gram, Hour] as a second, duplicate row.
+        val durationMs = if (durationMinutes > 0) T.mins(durationMinutes.toLong()).msecs() else T.hours(duration.toLong()).msecs()
         val detailedBolusInfo = DetailedBolusInfo().apply {
             eventType = TE.Type.CORRECTION_BOLUS
             this.carbs = carbs.toDouble()
             carbsTimestamp = carbsTime
-            carbsDuration = T.hours(duration.toLong()).msecs()
+            carbsDuration = durationMs
             this.notes = notes
         }
         if (carbs != 0) {
-            val action = if (duration == 0) Action.CARBS else Action.EXTENDED_CARBS
+            val action = if (duration == 0 && durationMinutes == 0) Action.CARBS else Action.EXTENDED_CARBS
             val uelValues = listOfNotNull(
                 ValueWithUnit.Timestamp(carbsTime),
                 ValueWithUnit.Gram(carbs),
                 ValueWithUnit.Minute(delayMinutes).takeIf { delayMinutes != 0 },
-                ValueWithUnit.Hour(duration).takeIf { duration != 0 }
+                if (durationMinutes > 0) ValueWithUnit.Minute(durationMinutes) else ValueWithUnit.Hour(duration).takeIf { duration != 0 }
             )
             executeBolus(detailedBolusInfo, action, uelValues, note = notes, bolusCalculatorResult = null, source, onError, onSuccess)
         }

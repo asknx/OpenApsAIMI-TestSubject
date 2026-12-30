@@ -67,5 +67,31 @@ class FatSecretServiceTest {
         
         assertEquals(30.0, info.carbs, 0.01)
         assertEquals("1 bar (50 g)", info.servingDescription)
+        assertEquals(50.0, info.servingGrams ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun `test parses metric_serving_amount when present`() {
+        val json = JSONObject(
+            """
+            {
+                "food_name": "Greek Yogurt",
+                "servings": {
+                    "serving": {
+                        "serving_description": "1 cup",
+                        "metric_serving_amount": "170.000",
+                        "metric_serving_unit": "g",
+                        "carbohydrate": "6.0",
+                        "protein": "17.0",
+                        "fat": "0.7",
+                        "calories": "100"
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+
+        val info = service.parseFoodJson(json)
+        assertEquals(170.0, info.servingGrams ?: 0.0, 0.01)
     }
 }

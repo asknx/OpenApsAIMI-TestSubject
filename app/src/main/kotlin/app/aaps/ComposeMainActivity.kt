@@ -231,6 +231,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         PumpCommunicationStatus(rxBus, commandQueue, rh, lifecycleScope)
     }
     private var navController: NavHostController? = null
+    private var pendingRouteIntent: Intent? = null
     private val _autoShowNotifications = mutableStateOf(false)
     private val disposable = CompositeDisposable()
 
@@ -296,6 +297,7 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         }
 
         observePreferences()
+        captureRouteIntent(intent)
 
         setContent {
             MainContent()
@@ -346,7 +348,10 @@ class ComposeMainActivity : MetroAppCompatActivity() {
             appIcon = { modifier -> Image(painterResource(iconsProvider.getIcon()), null, modifier) },
             splashLogo = { modifier -> Image(painterResource(CoreUiR.drawable.splash_logo), null, modifier) },
             // The Activity keeps a reference so an incoming intent can route without the composition.
-            onNavControllerReady = { navController = it },
+            onNavControllerReady = {
+                navController = it
+                consumePendingRouteIntent(it)
+            },
             onClose = { finish() },
             // An instrumented pump test starts with an empty preference store, so without this every
             // one of them would open the wizard instead of the screen it means to drive. The check is
@@ -676,10 +681,74 @@ class ComposeMainActivity : MetroAppCompatActivity() {
         outState.putString(STATE_LANGUAGE, resources.configuration.locales.toLanguageTags())
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureRouteIntent(intent)
+        navController?.let { consumePendingRouteIntent(it) }
+    }
+
+    private fun captureRouteIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.hasExtra(EXTRA_OPEN_WIZARD_CARBS) ||
+            intent.hasExtra(EXTRA_OPEN_WIZARD_FAT) ||
+            intent.hasExtra(EXTRA_OPEN_WIZARD_PROTEIN) ||
+            intent.hasExtra(EXTRA_OPEN_WIZARD_NOTES) ||
+            intent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_ON) ||
+            intent.hasExtra(EXTRA_OPEN_PREFERENCE_SCREEN)
+        ) {
+            pendingRouteIntent = Intent(intent)
+        }
+    }
+
+    private fun consumePendingRouteIntent(navController: NavHostController) {
+        val routeIntent = pendingRouteIntent ?: return
+        pendingRouteIntent = null
+        val prefScreen = routeIntent.getStringExtra(EXTRA_OPEN_PREFERENCE_SCREEN)
+        if (!prefScreen.isNullOrBlank()) {
+            intent?.removeExtra(EXTRA_OPEN_PREFERENCE_SCREEN)
+            navigator(navController).guarded(ProtectionCheck.Protection.PREFERENCES) {
+                navController.navigate(AppRoute.PreferenceScreen.createRoute(prefScreen))
+            }
+            return
+        }
+        val carbs = routeIntent.getIntExtra(EXTRA_OPEN_WIZARD_CARBS, -1).takeIf { it >= 0 }
+        val notes = routeIntent.getStringExtra(EXTRA_OPEN_WIZARD_NOTES)
+        val fat = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_FAT)) routeIntent.getDoubleExtra(EXTRA_OPEN_WIZARD_FAT, 0.0) else null
+        val protein = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_PROTEIN)) routeIntent.getDoubleExtra(EXTRA_OPEN_WIZARD_PROTEIN, 0.0) else null
+        val eCarbsOn = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_ON)) routeIntent.getBooleanExtra(EXTRA_OPEN_WIZARD_ECARBS_ON, false) else null
+        val eCarbsDelay = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_DELAY)) routeIntent.getIntExtra(EXTRA_OPEN_WIZARD_ECARBS_DELAY, 0) else null
+        val eCarbsDur = if (routeIntent.hasExtra(EXTRA_OPEN_WIZARD_ECARBS_DURATION)) routeIntent.getIntExtra(EXTRA_OPEN_WIZARD_ECARBS_DURATION, 0) else null
+        listOf(
+            EXTRA_OPEN_WIZARD_CARBS, EXTRA_OPEN_WIZARD_NOTES, EXTRA_OPEN_WIZARD_FAT,
+            EXTRA_OPEN_WIZARD_PROTEIN, EXTRA_OPEN_WIZARD_ECARBS_ON,
+            EXTRA_OPEN_WIZARD_ECARBS_DELAY, EXTRA_OPEN_WIZARD_ECARBS_DURATION
+        ).forEach { intent?.removeExtra(it) }
+        navController.navigate(
+            AppRoute.WizardDialog.createRoute(
+                carbs = carbs,
+                notes = notes,
+                fat = fat,
+                protein = protein,
+                eCarbsOn = eCarbsOn,
+                eCarbsDelayMin = eCarbsDelay,
+                eCarbsDurationMin = eCarbsDur
+            )
+        )
+    }
+
     private companion object {
 
         /** The language this screen was shown in, to notice a recreate in another one (see onCreate). */
         const val STATE_LANGUAGE = "appLanguage"
+        const val EXTRA_OPEN_PREFERENCE_SCREEN = "aimi_open_preference_screen"
+        const val EXTRA_OPEN_WIZARD_CARBS = "aimi_open_wizard_carbs"
+        const val EXTRA_OPEN_WIZARD_NOTES = "aimi_open_wizard_notes"
+        const val EXTRA_OPEN_WIZARD_FAT = "aimi_open_wizard_fat"
+        const val EXTRA_OPEN_WIZARD_PROTEIN = "aimi_open_wizard_protein"
+        const val EXTRA_OPEN_WIZARD_ECARBS_ON = "aimi_open_wizard_ecarbs_on"
+        const val EXTRA_OPEN_WIZARD_ECARBS_DELAY = "aimi_open_wizard_ecarbs_delay"
+        const val EXTRA_OPEN_WIZARD_ECARBS_DURATION = "aimi_open_wizard_ecarbs_duration"
     }
 
     override fun onDestroy() {

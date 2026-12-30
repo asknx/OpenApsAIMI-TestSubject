@@ -51,6 +51,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TooltipAnchorPosition
@@ -213,6 +214,11 @@ fun WizardDialogScreen(
         onCarbsChange = { viewModel.updateCarbs(it.toInt()) },
         onAddCarbs = viewModel::addCarbs,
         onCarbsTypeChange = viewModel::updateCarbsType,
+        onFatChange = viewModel::updateFatGrams,
+        onProteinChange = viewModel::updateProteinGrams,
+        onFpuECarbsToggle = viewModel::toggleFpuECarbs,
+        onFpuDelayChange = { viewModel.updateFpuDelayOverride(it.toInt()) },
+        onFpuDurationChange = { viewModel.updateFpuDurationOverride(it.toInt()) },
         onPercentageChange = { viewModel.updatePercentage(it.toInt()) },
         onDirectCorrectionChange = { viewModel.updateDirectCorrection(it) },
         onCarbTimeChange = { viewModel.updateCarbTime(it.toInt()) },
@@ -255,7 +261,12 @@ internal fun WizardDialogContent(
     onCalculationExpandToggle: () -> Unit,
     onNavigateBack: () -> Unit,
     onConfirmClick: () -> Unit,
-    onSettingsClick: () -> Unit
+    onSettingsClick: () -> Unit,
+    onFatChange: (Double) -> Unit = {},
+    onProteinChange: (Double) -> Unit = {},
+    onFpuECarbsToggle: (Boolean) -> Unit = {},
+    onFpuDelayChange: (Double) -> Unit = {},
+    onFpuDurationChange: (Double) -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
 
@@ -582,7 +593,11 @@ internal fun WizardDialogContent(
                                         value = stringResource(InterfacesStrings.format_insulin_units, uiState.insulinFromCarbs)
                                     )
                                     CalcRow(
-                                        label = stringResource(InterfacesStrings.wizard_ecarbs, uiState.eCarbs, uiState.eCarbsDurationHours, uiState.eCarbsDelayMinutes),
+                                        label = if (uiState.eCarbsDurationMinutes > 0) {
+                                            stringResource(InterfacesStrings.wizard_ecarbs_minutes, uiState.eCarbs, uiState.eCarbsDurationMinutes, uiState.eCarbsDelayMinutes)
+                                        } else {
+                                            stringResource(InterfacesStrings.wizard_ecarbs, uiState.eCarbs, uiState.eCarbsDurationHours, uiState.eCarbsDelayMinutes)
+                                        },
                                         value = ""
                                     )
                                 } else {
@@ -744,6 +759,118 @@ internal fun WizardDialogContent(
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
+                            }
+                        }
+
+                        if (uiState.fpuPresetConflictHint) {
+                            Text(
+                                text = stringResource(UiStrings.wizard_fpu_preset_reset_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        if (uiState.fpuDisabledByPresetHint) {
+                            Text(
+                                text = stringResource(UiStrings.wizard_fpu_preset_disabled_fpu),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Manual Fat/Protein (Warsaw FPU / eCarbs)
+                    if (uiState.fpuSectionEnabled) {
+                        Column(modifier = itemModifier) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(UiStrings.wizard_fpu_toggle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Switch(
+                                    checked = uiState.fpuECarbsEnabled,
+                                    onCheckedChange = onFpuECarbsToggle
+                                )
+                            }
+                            NumberInputRow(
+                                labelRef = UiStrings.wizard_fpu_fat_label,
+                                value = uiState.fatGrams,
+                                onValueChange = onFatChange,
+                                valueRange = 0.0..500.0,
+                                step = 1.0,
+                                unitLabel = TextRef.Literal("g"),
+                                decimalPlaces = 1
+                            )
+                            NumberInputRow(
+                                labelRef = UiStrings.wizard_fpu_protein_label,
+                                value = uiState.proteinGrams,
+                                onValueChange = onProteinChange,
+                                valueRange = 0.0..500.0,
+                                step = 1.0,
+                                unitLabel = TextRef.Literal("g"),
+                                decimalPlaces = 1
+                            )
+                            if (uiState.fpuECarbsEnabled) {
+                                val displayedDelay = (uiState.fpuDelayOverrideMin ?: uiState.eCarbsDelayMinutes.coerceAtLeast(uiState.fpuMinDelayMin)).coerceIn(uiState.fpuMinDelayMin, uiState.fpuMaxDelayMin)
+                                val displayedDuration = (uiState.fpuDurationOverrideMin ?: uiState.eCarbsDurationMinutes.coerceAtLeast(uiState.fpuMinDurationMin)).coerceIn(uiState.fpuMinDurationMin, uiState.fpuMaxDurationMin)
+                                NumberInputRow(
+                                    labelRef = UiStrings.wizard_fpu_delay_label,
+                                    value = displayedDelay.toDouble(),
+                                    onValueChange = onFpuDelayChange,
+                                    valueRange = uiState.fpuMinDelayMin.toDouble()..uiState.fpuMaxDelayMin.toDouble(),
+                                    step = 15.0,
+                                    unitLabel = TextRef.Literal("min")
+                                )
+                                NumberInputRow(
+                                    labelRef = UiStrings.wizard_fpu_duration_label,
+                                    value = displayedDuration.toDouble(),
+                                    onValueChange = onFpuDurationChange,
+                                    valueRange = uiState.fpuMinDurationMin.toDouble()..uiState.fpuMaxDurationMin.toDouble(),
+                                    step = 15.0,
+                                    unitLabel = TextRef.Literal("min")
+                                )
+                            }
+                            if (uiState.fatGrams > 0.0 || uiState.proteinGrams > 0.0) {
+                                val summaryText = if (uiState.fpuBelowThreshold) {
+                                    stringResource(UiStrings.wizard_fpu_below_threshold, uiState.fpuUnits, uiState.fpuThresholdFpu)
+                                } else {
+                                    stringResource(
+                                        UiStrings.wizard_fpu_summary,
+                                        uiState.fpuUnits,
+                                        uiState.fpuKcal.toInt(),
+                                        uiState.eCarbs,
+                                        uiState.eCarbsDurationMinutes,
+                                        uiState.eCarbsDelayMinutes
+                                    )
+                                }
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            if (uiState.fpuClampedToMax) {
+                                Text(
+                                    text = stringResource(UiStrings.wizard_fpu_clamped_max, uiState.fpuMaxECarbsGrams),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                            if (uiState.eCarbsDelayClampedToZero) {
+                                Text(
+                                    text = stringResource(UiStrings.wizard_fpu_delay_clamped_zero),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
                             }
                         }
                     }

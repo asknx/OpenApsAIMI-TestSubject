@@ -487,6 +487,80 @@ enum class IntKey(
     // Emergency SOS (Hypo)
     AimiEmergencySosThreshold("aimi_emergency_sos_threshold", 55, 40, 100, title = TextRef.Literal("Порог срабатывания экстренного SOS (мг/дл)")),
 
+    // --- AIMI FPU / eCarbs (Warsaw method) ---
+    AimiFpuFactorPercent(
+        key = "aimi_fpu_factor_percent",
+        defaultValue = 100,
+        min = 50,
+        max = 120,
+        title = KeysStrings.aimi_fpu_factor_percent_title,
+        summary = KeysStrings.aimi_fpu_factor_percent_summary,
+        unitType = UnitType.PERCENT
+    ),
+    AimiFpuDefaultDelayMin(
+        key = "aimi_fpu_default_delay_min",
+        defaultValue = 60,
+        min = 30,
+        max = 180,
+        title = KeysStrings.aimi_fpu_default_delay_min_title,
+        summary = KeysStrings.aimi_fpu_default_delay_min_summary,
+        unitType = UnitType.MIN
+    ),
+    AimiFpuDefaultDurationMin(
+        key = "aimi_fpu_default_duration_min",
+        defaultValue = 180,
+        min = 60,
+        max = 480,
+        title = KeysStrings.aimi_fpu_default_duration_min_title,
+        summary = KeysStrings.aimi_fpu_default_duration_min_summary,
+        unitType = UnitType.MIN
+    ),
+    AimiFpuMinDelayMin(
+        key = "aimi_fpu_min_delay_min",
+        defaultValue = 30,
+        min = 15,
+        max = 120,
+        title = KeysStrings.aimi_fpu_min_delay_min_title,
+        summary = KeysStrings.aimi_fpu_min_delay_min_summary,
+        unitType = UnitType.MIN
+    ),
+    AimiFpuMaxDelayMin(
+        key = "aimi_fpu_max_delay_min",
+        defaultValue = 180,
+        min = 60,
+        max = 240,
+        title = KeysStrings.aimi_fpu_max_delay_min_title,
+        summary = KeysStrings.aimi_fpu_max_delay_min_summary,
+        unitType = UnitType.MIN
+    ),
+    AimiFpuMinDurationMin(
+        key = "aimi_fpu_min_duration_min",
+        defaultValue = 60,
+        min = 60,
+        max = 240,
+        title = KeysStrings.aimi_fpu_min_duration_min_title,
+        summary = KeysStrings.aimi_fpu_min_duration_min_summary,
+        unitType = UnitType.MIN
+    ),
+    AimiFpuMaxDurationMin(
+        key = "aimi_fpu_max_duration_min",
+        defaultValue = 480,
+        min = 180,
+        max = 480,
+        title = KeysStrings.aimi_fpu_max_duration_min_title,
+        summary = KeysStrings.aimi_fpu_max_duration_min_summary,
+        unitType = UnitType.MIN
+    ),
+    AimiFpuMaxECarbsGrams(
+        key = "aimi_fpu_max_ecarbs_grams",
+        defaultValue = 100,
+        min = 10,
+        max = 200,
+        title = KeysStrings.aimi_fpu_max_ecarbs_grams_title,
+        summary = KeysStrings.aimi_fpu_max_ecarbs_grams_summary,
+        unitType = UnitType.GRAMS
+    ),
+
     ;
 
     override val entries: Map<Int, TextRef> = entriesRefs

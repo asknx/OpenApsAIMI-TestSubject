@@ -30,21 +30,30 @@ class GeminiVisionProvider(
             FoodAnalysisPrompt.emptyErrorResult("Gemini Error", e.message ?: "Unknown error")
         }
     }
-    
+
+    override suspend fun estimateFromText(userDescription: String, apiKey: String, glucoseContext: String?): EstimationResult = withContext(Dispatchers.IO) {
+        try {
+            val responseJson = callGeminiAPI(apiKey, null, null, userDescription, glucoseContext)
+            parseResponse(responseJson)
+        } catch (e: Exception) {
+            FoodAnalysisPrompt.emptyErrorResult("Gemini Error", e.message ?: "Unknown error")
+        }
+    }
+
     private fun bitmapToBase64(bitmap: Bitmap): String {
         val bos = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 70, bos)
         return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
     }
-    
-    private fun callGeminiAPI(apiKey: String, oauthToken: String?, base64Image: String, userDescription: String, glucoseContext: String?): String {
+
+    private fun callGeminiAPI(apiKey: String, oauthToken: String?, base64Image: String?, userDescription: String, glucoseContext: String?): String {
         val preferredModel = preferences.get(app.aaps.core.keys.StringKey.AimiAdvisorModelGemini).ifBlank { "gemini-3.8-flash" }
         val primaryModel = geminiResolver.resolveGenerateContentModel(
-            if (oauthToken == null) apiKey else null, 
-            oauthToken, 
+            if (oauthToken == null) apiKey else null,
+            oauthToken,
             preferredModel
         )
-        
+
         try {
             return executeRequest(apiKey, oauthToken, base64Image, primaryModel, userDescription, glucoseContext)
         } catch (e: Exception) {
@@ -57,13 +66,13 @@ class GeminiVisionProvider(
         }
     }
 
-    private fun executeRequest(apiKey: String, oauthToken: String?, base64Image: String, modelId: String, userDescription: String, glucoseContext: String?): String {
+    private fun executeRequest(apiKey: String, oauthToken: String?, base64Image: String?, modelId: String, userDescription: String, glucoseContext: String?): String {
         val urlStr = if (oauthToken != null) {
             "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
         } else {
             geminiResolver.getGenerateContentUrl(modelId, apiKey)
         }
-        
+
         val url = URL(urlStr)
         val connection = url.openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = false
@@ -71,21 +80,15 @@ class GeminiVisionProvider(
         connection.setRequestProperty("Content-Type", "application/json")
         if (oauthToken != null) {
             connection.setRequestProperty("Authorization", "Bearer $oauthToken")
-            oauthManager.getProjectId()?.let { 
+            oauthManager.getProjectId()?.let {
                 if (it.isNotEmpty()) connection.setRequestProperty("x-goog-user-project", it)
             }
         }
         connection.doOutput = true
         connection.connectTimeout = 30000
         connection.readTimeout = 60000
-        
-        val userPrompt = StringBuilder().apply {
-            if (userDescription.isNotBlank()) {
-                append("IMPORTANT - User clarification: \"$userDescription\". Use this as the highest priority source for portion sizing and calculation adjustments. ")
-            }
-            if (glucoseContext != null) append("$glucoseContext. ")
-            append("Analyze this meal image and return JSON only according to the required schema.")
-        }.toString()
+
+        val userPrompt = FoodAnalysisPrompt.buildUserPrompt(userDescription, glucoseContext, hasImage = base64Image != null)
 
         val jsonBody = JSONObject().apply {
             put("contents", JSONArray().apply {
@@ -94,12 +97,14 @@ class GeminiVisionProvider(
                         put(JSONObject().apply {
                             put("text", "${FoodAnalysisPrompt.SYSTEM_PROMPT}\n\n$userPrompt")
                         })
-                        put(JSONObject().apply {
-                            put("inline_data", JSONObject().apply {
-                                put("mime_type", "image/jpeg")
-                                put("data", base64Image)
+                        if (base64Image != null) {
+                            put(JSONObject().apply {
+                                put("inline_data", JSONObject().apply {
+                                    put("mime_type", "image/jpeg")
+                                    put("data", base64Image)
+                                })
                             })
-                        })
+                        }
                     })
                 })
             })
@@ -109,9 +114,9 @@ class GeminiVisionProvider(
                 put("responseMimeType", "application/json")
             })
         }
-        
+
         connection.outputStream.use { it.write(jsonBody.toString().toByteArray()) }
-        
+
         val code = connection.responseCode
         if (code == HttpURLConnection.HTTP_OK) {
             return connection.inputStream.bufferedReader().use { it.readText() }

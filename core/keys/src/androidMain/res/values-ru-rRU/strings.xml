@@ -98,4 +98,34 @@
     <string name="aimi_key_export_bg">Экспорт глюкозы в Health Connect</string>
     <string name="aimi_key_export_help">По умолчанию выключено. Не включайте второй экспортёр одновременно.</string>
     <string name="aimi_key_activity_bg">Контекст: целевая ГК при активности (мг/дл)</string>
+
+    <!-- AIMI FPU / eCarbs (Warsaw method) -->
+    <string name="aimi_fpu_manual_wizard_enabled_title">Ручной ввод БЖ (FPU) в Bolus Wizard</string>
+    <string name="aimi_fpu_manual_wizard_enabled_summary">Показывать поля жиров/белков и переключатель eCarbs по Варшавскому методу в Bolus Wizard.</string>
+    <string name="aimi_fpu_meal_advisor_enabled_title">FPU / eCarbs в Meal Advisor</string>
+    <string name="aimi_fpu_meal_advisor_enabled_summary">Автоматически рассчитывать eCarbs по жирам и белкам в советнике по еде.</string>
+    <string name="aimi_fpu_use_llm_timing_title">Использовать тайминг усвоения от AI</string>
+    <string name="aimi_fpu_use_llm_timing_summary">Учитывать оценку задержки и длительности от LLM с ограничением по безопасным пределам.</string>
+    <string name="aimi_fpu_default_toggle_on_title">Включать eCarbs по умолчанию</string>
+    <string name="aimi_fpu_default_toggle_on_summary">Начальное состояние переключателя eCarbs в Bolus Wizard и Meal Advisor (выкл. по умолчанию для безопасности).</string>
+    <string name="aimi_fpu_smb_fallback_enabled_title">Мягкий SMB-фолбэк для неучтённых БЖ</string>
+    <string name="aimi_fpu_smb_fallback_enabled_summary">Opt-in: если eCarbs ВЫКЛ и есть метаданные БЖ, разрешить мягкий SMB строго в пределах обычных MaxSMB/MaxIOB.</string>
+    <string name="aimi_fpu_threshold_title">Порог срабатывания FPU</string>
+    <string name="aimi_fpu_threshold_summary">Минимальное значение FPU (1 FPU = 100 ккал из жиров/белков) для создания eCarbs.</string>
+    <string name="aimi_fpu_factor_percent_title">Коэффициент конвертации FPU (%)</string>
+    <string name="aimi_fpu_factor_percent_summary">Процент от классических Варшавских eCarbs (10 г на 1 FPU).</string>
+    <string name="aimi_fpu_default_delay_min_title">Задержка eCarbs по умолчанию (мин)</string>
+    <string name="aimi_fpu_default_delay_min_summary">Задержка старта усвоения eCarbs при отсутствии подсказки по таймингу.</string>
+    <string name="aimi_fpu_default_duration_min_title">Длительность eCarbs по умолчанию (мин)</string>
+    <string name="aimi_fpu_default_duration_min_summary">Базовая минимальная длительность усвоения для стандартной шкалы.</string>
+    <string name="aimi_fpu_min_delay_min_title">Мин. задержка eCarbs (мин)</string>
+    <string name="aimi_fpu_min_delay_min_summary">Нижняя граница безопасности для задержки старта eCarbs.</string>
+    <string name="aimi_fpu_max_delay_min_title">Макс. задержка eCarbs (мин)</string>
+    <string name="aimi_fpu_max_delay_min_summary">Верхняя граница безопасности для задержки старта eCarbs.</string>
+    <string name="aimi_fpu_min_duration_min_title">Мин. длительность eCarbs (мин)</string>
+    <string name="aimi_fpu_min_duration_min_summary">Нижняя граница безопасности для длительности усвоения eCarbs.</string>
+    <string name="aimi_fpu_max_duration_min_title">Макс. длительность eCarbs (мин)</string>
+    <string name="aimi_fpu_max_duration_min_summary">Верхняя граница безопасности для длительности усвоения eCarbs (не более 480 мин).</string>
+    <string name="aimi_fpu_max_ecarbs_grams_title">Макс. eCarbs на приём (г)</string>
+    <string name="aimi_fpu_max_ecarbs_grams_summary">Предел безопасности на количество продлённых углеводов из жиров и белков.</string>
 </resources>

@@ -116,4 +116,95 @@ class SmbInstructionExecutorTest {
         // reactive factor 1.0 -> 0.6
         assertEquals(0.6f, result.finalSmb, 0.05f)
     }
+
+    @Test
+    fun `execute - suppresses suspectedLateFatMeal when active or future eCarbs exist`() {
+        every { preferences.get(BooleanKey.OApsAIMIMLtraining) } returns false
+        every { preferences.get(DoubleKey.ApsSmbMaxIob) } returns 5.0
+        every { profile.dia } returns 5.0
+        every { profile.sens } returns 45.0
+
+        var capturedSuspectedLateFat: Boolean? = null
+        val input = SmbInstructionExecutor.Input(
+            context = context,
+            preferences = preferences,
+            csvFile = File("fake.csv"),
+            rT = rT,
+            consoleLog = mutableListOf(),
+            consoleError = mutableListOf(),
+            combinedDelta = 2.0,
+            shortAvgDelta = 2.0f,
+            longAvgDelta = 1.0f,
+            profile = profile,
+            glucoseStatus = glucoseStatus,
+            bg = 150.0,
+            delta = 2.0,
+            iob = 1.0f,
+            basalaimi = 1.0f,
+            initialBasal = 1.0,
+            honeymoon = false,
+            hourOfDay = 12,
+            mealTime = false,
+            bfastTime = false,
+            lunchTime = false,
+            dinnerTime = false,
+            highCarbTime = true,
+            snackTime = false,
+            sleepTime = false,
+            recentSteps5Minutes = 0,
+            recentSteps10Minutes = 0,
+            recentSteps30Minutes = 0,
+            recentSteps60Minutes = 0,
+            recentSteps180Minutes = 0,
+            averageBeatsPerMinute = 80.0,
+            averageBeatsPerMinute60 = 80.0,
+            pumpAgeDays = 1,
+            sens = 45.0,
+            tp = 75,
+            variableSensitivity = 45.0f,
+            targetBg = 100.0,
+            predictedBg = 110.0f,
+            eventualBg = 120.0,
+            maxSmb = 2.0,
+            maxIob = 5.0,
+            predictedSmb = 0.5f,
+            modelValue = 0.5f,
+            mealData = mockk<MealData>(relaxed = true),
+            pkpdRuntime = mockk<PkPdRuntime>(relaxed = true),
+            sportTime = false,
+            lateFatRiseFlag = true,
+            hasActiveOrFutureECarbs = true,
+            highCarbRunTime = 120L,
+            threshold = 70.0,
+            dateUtil = dateUtil,
+            currentTime = System.currentTimeMillis(),
+            windowSinceDoseInt = 5,
+            currentInterval = null,
+            insulinStep = 0.05f,
+            highBgOverrideUsed = false,
+            profileCurrentBasal = 1.0,
+            cob = 0.0f,
+            globalReactivityFactor = 1.0
+        )
+
+        val hooks = SmbInstructionExecutor.Hooks(
+            refineSmb = { _, _, _, pred, _ -> pred },
+            calculateAdjustedDia = { dia, _, _, _, _, _, _ -> dia.toDouble() },
+            costFunction = { _, _, _, _, _, _ -> 0.0 },
+            applySafety = { _, smb, _, _, _, _, suspectedLateFat, _ ->
+                capturedSuspectedLateFat = suspectedLateFat
+                smb
+            },
+            runtimeToMinutes = { 120 },
+            computeHypoThreshold = { _, _ -> 70.0 },
+            isBelowHypo = { _, _, _, _, _ -> false },
+            logDataMl = { _, _ -> },
+            logData = { _, _ -> },
+            roundBasal = { it },
+            roundDouble = { v, _ -> v }
+        )
+
+        SmbInstructionExecutor.execute(input, hooks)
+        assertEquals(false, capturedSuspectedLateFat)
+    }
 }

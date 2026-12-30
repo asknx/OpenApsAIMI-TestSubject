@@ -79,15 +79,44 @@ sealed class AppRoute(val route: String) {
     data object TreatmentDialog : AppRoute("treatment_dialog")
     data object TempBasalDialog : AppRoute("temp_basal_dialog")
     data object ExtendedBolusDialog : AppRoute("extended_bolus_dialog")
-    data object WizardDialog : AppRoute("wizard_dialog?carbs={carbs}&notes={notes}") {
+    data object WizardDialog : AppRoute("wizard_dialog?carbs={carbs}&notes={notes}&fat={fat}&protein={protein}&ecarbs_on={ecarbs_on}&ecarbs_delay={ecarbs_delay}&ecarbs_dur={ecarbs_dur}") {
 
-        fun createRoute(carbs: Int? = null, notes: String? = null): String {
+        fun createRoute(
+            carbs: Int? = null,
+            notes: String? = null,
+            fat: Double? = null,
+            protein: Double? = null,
+            eCarbsOn: Boolean? = null,
+            eCarbsDelayMin: Int? = null,
+            eCarbsDurationMin: Int? = null
+        ): String {
             val params = buildList {
                 carbs?.let { add("carbs=$it") }
-                notes?.let { add("notes=$it") }
+                notes?.let { add("notes=${it.encodeRouteQueryParam()}") }
+                fat?.let { add("fat=$it") }
+                protein?.let { add("protein=$it") }
+                eCarbsOn?.let { add("ecarbs_on=$it") }
+                eCarbsDelayMin?.let { add("ecarbs_delay=$it") }
+                eCarbsDurationMin?.let { add("ecarbs_dur=$it") }
             }
             return if (params.isEmpty()) "wizard_dialog"
             else "wizard_dialog?${params.joinToString("&")}"
+        }
+
+        private fun String.encodeRouteQueryParam(): String = buildString(length) {
+            for (ch in this@encodeRouteQueryParam) {
+                when {
+                    ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == ' ' -> append(ch)
+                    ch == '%' -> append("%25")
+                    ch == '&' -> append("%26")
+                    ch == '=' -> append("%3D")
+                    ch == '+' -> append("%2B")
+                    ch == '?' -> append("%3F")
+                    ch == '#' -> append("%23")
+                    ch == '/' -> append("%2F")
+                    else -> append(ch)
+                }
+            }
         }
     }
 

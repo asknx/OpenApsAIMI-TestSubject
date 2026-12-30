@@ -461,6 +461,17 @@ enum class DoubleKey(
     // --- Context Module ---
     AimiContextActivityTargetMgDl("aimi_context_activity_target_mgdl", 150.0, 100.0, 220.0, title = KeysStrings.aimi_key_activity_bg),
 
+    // --- AIMI FPU / eCarbs (Warsaw method) ---
+    AimiFpuThresholdFpu(
+        key = "aimi_fpu_threshold_fpu",
+        defaultValue = 1.0,
+        min = 0.5,
+        max = 5.0,
+        title = KeysStrings.aimi_fpu_threshold_title,
+        summary = KeysStrings.aimi_fpu_threshold_summary,
+        unitType = UnitType.DOUBLE
+    ),
+
     ;
 
 }

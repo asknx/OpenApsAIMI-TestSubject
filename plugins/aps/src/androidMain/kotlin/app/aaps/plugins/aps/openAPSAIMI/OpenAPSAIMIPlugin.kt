@@ -1354,6 +1354,28 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
                 )
             ),
 
+            // 5b. FPU / eCarbs (Warsaw method) SubScreen
+            PreferenceSubScreenDef(
+                key = "AIMI_FPU",
+                title = TextRef.AndroidRes(R.string.oaps_aimi_fpu_section_title),
+                items = listOf(
+                    BooleanKey.AimiFpuManualWizardEnabled,
+                    BooleanKey.AimiFpuMealAdvisorEnabled,
+                    BooleanKey.AimiFpuUseLlmTiming,
+                    BooleanKey.AimiFpuDefaultToggleOn,
+                    BooleanKey.AimiFpuSmbFallbackEnabled,
+                    DoubleKey.AimiFpuThresholdFpu,
+                    IntKey.AimiFpuFactorPercent,
+                    IntKey.AimiFpuDefaultDelayMin,
+                    IntKey.AimiFpuDefaultDurationMin,
+                    IntKey.AimiFpuMinDelayMin,
+                    IntKey.AimiFpuMaxDelayMin,
+                    IntKey.AimiFpuMinDurationMin,
+                    IntKey.AimiFpuMaxDurationMin,
+                    IntKey.AimiFpuMaxECarbsGrams
+                )
+            ),
+
             // 6. Universal Adaptive Basal SubScreen
             PreferenceSubScreenDef(
                 key = "AIMI_ADAPTIVE_BASAL",

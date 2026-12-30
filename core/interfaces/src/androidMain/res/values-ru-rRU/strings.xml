@@ -144,5 +144,7 @@
     <string name="bolus_constraint_applied_warn">Применено ограничение болюса: %1$.2f ед. до %2$.2f ед.</string>
     <string name="bolus_recorded_only">Болюс будет только записан (без подачи помпой)</string>
     <string name="advisoralarm">Напомнить о еде</string>
+    <string name="wizard_ecarbs">eCarbs %1$d г / %2$d ч (+%3$d мин)</string>
+    <string name="wizard_ecarbs_minutes">eCarbs %1$d г / %2$d мин (+%3$d мин)</string>
     <string name="format_insulin_units">%1$.2f ед</string>
 </resources>

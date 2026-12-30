@@ -2014,4 +2014,47 @@ class MasterActionExecutorImplTest : TestBaseWithProfile() {
         assertThat(result).isInstanceOf(MasterActionExecutor.PrepareResult.Preview::class.java)
         assertThat(smbPause.isActive()).isTrue()
     }
+
+    @Test
+    fun prepareWizard_eCarbsOnlyWithZeroFastCarbsAndZeroBolus_isAllowed() = runTest {
+        whenever(config.appInitialized).thenReturn(true)
+        whenever(runningModeGuard.rejectionMessage(any())).thenReturn(null)
+        whenever(profileFunction.getProfile()).thenReturn(mock<EffectiveProfile>())
+        whenever(profileFunction.getProfileName()).thenReturn("Test")
+        whenever(constraintsChecker.applyCarbsConstraints(any())).thenAnswer { it.getArgument<Constraint<Int>>(0) }
+        whenever(constraintsChecker.getMaxBolusAllowed()).thenReturn(ConstraintObject(12.0, aapsLogger))
+        testPumpPlugin.pumpDescription = PumpDescription().fillFor(PumpType.DANA_RS).also { it.bolusStep = 0.1 }
+        val bw = mock<BolusWizard>()
+        whenever(bolusWizardProvider.invoke()).thenReturn(bw)
+        whenever(
+            bw.doCalc(
+                anyOrNull(), any(), anyOrNull(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), anyOrNull()
+            )
+        ).thenReturn(bw)
+        whenever(bw.calculatedTotalInsulin).thenReturn(0.0)
+        whenever(bw.unclampedCalculatedInsulin).thenReturn(0.0)
+        whenever(bw.insulinAfterConstraints).thenReturn(0.0)
+        whenever(bw.carbs).thenReturn(0)
+        val now = dateUtil.now()
+        whenever(bw.timeStamp).thenReturn(now)
+        whenever(bw.createBolusCalculatorResult()).thenReturn(mock<BCR>())
+        whenever(bw.buildWizardDetail()).thenReturn(
+            EventData.WizardDetail(
+                totalInsulin = 0.0, carbs = 0, insulinFromBG = 0.0, insulinFromTrend = 0.0, insulinFromCOB = 0.0, insulinFromCarbs = 0.0,
+                insulinFromBolusIOB = 0.0, insulinFromBasalIOB = 0.0, includeBolusIOB = true, includeBasalIOB = true, percentageCorrection = 100, cob = 0.0,
+                tempTargetLabel = null, ic = 10.0, sens = 50.0
+            )
+        )
+        val executor = create()
+        val inputs = MasterActionExecutor.WizardInputs(
+            bg = 0.0, carbs = 0, percentage = 100, directCorrection = 0.0, carbTime = 0, useBg = false, useCob = false, useIob = false,
+            useTt = false, useTrend = false, alarm = false, notes = "[AIMI_ECARBS]",
+            eCarbsGrams = 25, eCarbsDelayMinutes = 60, eCarbsDurationHours = 3, eCarbsDurationMinutes = 195
+        )
+
+        val result = executor.prepareWizard(inputs)
+
+        assertThat(result).isInstanceOf(MasterActionExecutor.PrepareResult.Preview::class.java)
+    }
 }

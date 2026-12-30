@@ -292,4 +292,17 @@
     <string name="cal_precheck_no_pair">Показаний от датчика нет уже 10 минут. Проверьте соединение с ним.</string>
     <string name="cal_precheck_delta_too_high">Глюкоза меняется слишком быстро (Δ %1$s %3$s за 5 минут, предел %2$s). Дождитесь ее стабилизации.</string>
     <string name="cal_precheck_mark_sensor_change">Сделайте отметку о замене датчика</string>
+
+    <!-- Manual Fat/Protein (Warsaw FPU / eCarbs) in Bolus Wizard -->
+    <string name="wizard_fpu_toggle">Добавить eCarbs (БЖ)</string>
+    <string name="wizard_fpu_fat_label">Жиры</string>
+    <string name="wizard_fpu_protein_label">Белки</string>
+    <string name="wizard_fpu_delay_label">Задержка (мин)</string>
+    <string name="wizard_fpu_duration_label">Длительность (мин)</string>
+    <string name="wizard_fpu_summary">FPU: %1$.1f (%2$d ккал) • eCarbs %3$d г / %4$d мин (+%5$d мин)</string>
+    <string name="wizard_fpu_below_threshold">FPU %1$.1f ниже порога (%2$.1f) — eCarbs не добавляются</string>
+    <string name="wizard_fpu_clamped_max">eCarbs ограничены максимумом %1$d г</string>
+    <string name="wizard_fpu_delay_clamped_zero">Приём пищи в прошлом: задержка eCarbs ограничена до 0 мин</string>
+    <string name="wizard_fpu_preset_reset_hint">Пресет сброшен на «Хлеб», чтобы избежать двойного учёта с FPU eCarbs</string>
+    <string name="wizard_fpu_preset_disabled_fpu">FPU eCarbs отключены при выборе пресета Торт/Пицца</string>
 </resources>

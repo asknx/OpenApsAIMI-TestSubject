@@ -2,6 +2,7 @@ package app.aaps.ui.compose.wizardDialog
 
 import androidx.lifecycle.SavedStateHandle
 import app.aaps.core.data.model.BolusWizardData
+import app.aaps.core.data.model.CarbsType
 import app.aaps.core.data.model.GV
 import app.aaps.core.data.model.SourceSensor
 import app.aaps.core.data.model.TrendArrow
@@ -355,6 +356,34 @@ internal class WizardDialogViewModelTest {
         advanceUntilIdle()
 
         assertThat(sut.uiState.value.percentage).isEqualTo(100)
+    }
+
+    @Test
+    fun `enabling manual FPU resets CAKE or PIZZA carbsType to BREAD with conflict hint`() = runTest(mainDispatcher.scheduler) {
+        sut.updateCarbsType(CarbsType.PIZZA)
+        advanceUntilIdle()
+        assertThat(sut.uiState.value.carbsType).isEqualTo(CarbsType.PIZZA)
+
+        sut.toggleFpuECarbs(true)
+        advanceUntilIdle()
+
+        assertThat(sut.uiState.value.fpuECarbsEnabled).isTrue()
+        assertThat(sut.uiState.value.carbsType).isEqualTo(CarbsType.BREAD)
+        assertThat(sut.uiState.value.fpuPresetConflictHint).isTrue()
+    }
+
+    @Test
+    fun `selecting CAKE or PIZZA disables manual FPU eCarbs`() = runTest(mainDispatcher.scheduler) {
+        sut.toggleFpuECarbs(true)
+        advanceUntilIdle()
+        assertThat(sut.uiState.value.fpuECarbsEnabled).isTrue()
+
+        sut.updateCarbsType(CarbsType.CAKE)
+        advanceUntilIdle()
+
+        assertThat(sut.uiState.value.fpuECarbsEnabled).isFalse()
+        assertThat(sut.uiState.value.carbsType).isEqualTo(CarbsType.CAKE)
+        assertThat(sut.uiState.value.fpuDisabledByPresetHint).isTrue()
     }
 
     private companion object {

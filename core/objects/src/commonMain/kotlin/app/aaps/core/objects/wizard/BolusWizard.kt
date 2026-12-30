@@ -374,7 +374,8 @@ class BolusWizard(
         eCarbsGrams: Int = 0,
         eCarbsDelayMinutes: Int = 0,
         eCarbsDurationHours: Int = 0,
-        forcedRecordOnly: Boolean = false
+        forcedRecordOnly: Boolean = false,
+        eCarbsDurationMinutes: Int = 0
     ): List<ConfirmationLine> =
         confirmationLines {
             if (insulinAfterConstraints > 0) {
@@ -442,7 +443,11 @@ class BolusWizard(
                 }
             }
             if (eCarbsGrams > 0) {
-                line(ConfirmationRole.INFO, rh.gs(InterfacesStrings.wizard_ecarbs, eCarbsGrams, eCarbsDurationHours, eCarbsDelayMinutes))
+                if (eCarbsDurationMinutes > 0) {
+                    line(ConfirmationRole.INFO, rh.gs(InterfacesStrings.wizard_ecarbs_minutes, eCarbsGrams, eCarbsDurationMinutes, eCarbsDelayMinutes))
+                } else {
+                    line(ConfirmationRole.INFO, rh.gs(InterfacesStrings.wizard_ecarbs, eCarbsGrams, eCarbsDurationHours, eCarbsDelayMinutes))
+                }
             }
         }
 
@@ -505,7 +510,7 @@ class BolusWizard(
      * Execute normal bolus wizard flow (bolus + carbs + superbolus + BCR save).
      * No UI dependency — errors reported via [onError] callback.
      */
-    suspend fun executeNormal(onError: (MasterActionExecutor.Failure) -> Unit, eCarbsGrams: Int = 0, eCarbsDelayMinutes: Int = 0, eCarbsDurationHours: Int = 0, forcedRecordOnly: Boolean = false) {
+    suspend fun executeNormal(onError: (MasterActionExecutor.Failure) -> Unit, eCarbsGrams: Int = 0, eCarbsDelayMinutes: Int = 0, eCarbsDurationHours: Int = 0, forcedRecordOnly: Boolean = false, eCarbsDurationMinutes: Int = 0) {
         if (accepted) {
             aapsLogger.debug(LTag.UI, "guarding: already accepted")
             return
@@ -612,15 +617,16 @@ class BolusWizard(
             }
         }
         if (eCarbsGrams > 0) {
-            scheduleECarbs(eCarbsGrams, eCarbsDelayMinutes, eCarbsDurationHours, onError, forcedRecordOnly)
+            scheduleECarbs(eCarbsGrams, eCarbsDelayMinutes, eCarbsDurationHours, onError, forcedRecordOnly, eCarbsDurationMinutes)
         }
     }
 
-    private fun scheduleECarbs(eCarbsGrams: Int, delayMinutes: Int, durationHours: Int, onError: (MasterActionExecutor.Failure) -> Unit, forcedRecordOnly: Boolean = false) {
+    private fun scheduleECarbs(eCarbsGrams: Int, delayMinutes: Int, durationHours: Int, onError: (MasterActionExecutor.Failure) -> Unit, forcedRecordOnly: Boolean = false, durationMinutes: Int = 0) {
         // delayMinutes is already the total delay from now — the caller folds the meal carbTime into it.
         // Do NOT add carbTime again here or the eCarbs record lands carbTime minutes too late.
-        val totalDelayMinutes = delayMinutes
+        val totalDelayMinutes = delayMinutes.coerceAtLeast(0)
         val eventTime = Clock.System.now().toEpochMilliseconds() + (totalDelayMinutes * 60000L)
+        val durationMs = if (durationMinutes > 0) T.mins(durationMinutes.toLong()).msecs() else T.hours(durationHours.toLong()).msecs()
         if (forcedRecordOnly) {
             uel.log(
                 action = Action.EXTENDED_CARBS,
@@ -630,12 +636,12 @@ class BolusWizard(
                     ValueWithUnit.Timestamp(eventTime),
                     ValueWithUnit.Gram(eCarbsGrams),
                     ValueWithUnit.Minute(totalDelayMinutes).takeIf { totalDelayMinutes != 0 },
-                    ValueWithUnit.Hour(durationHours).takeIf { durationHours != 0 }
+                    if (durationMinutes > 0) ValueWithUnit.Minute(durationMinutes) else ValueWithUnit.Hour(durationHours).takeIf { durationHours != 0 }
                 )
             )
             val detailedBolusInfo = DetailedBolusInfo().apply {
                 carbs = eCarbsGrams.toDouble()
-                carbsDuration = T.hours(durationHours.toLong()).msecs()
+                carbsDuration = durationMs
                 carbsTimestamp = eventTime
                 notes = this@BolusWizard.notes
             }
@@ -650,7 +656,7 @@ class BolusWizard(
         } else {
             // eCarbs delivery now rides the shared executor (one audited path).
             appScope.launch {
-                masterActionExecutor.deliverECarbs(eCarbsGrams, eventTime, durationHours, totalDelayMinutes, notes, Sources.WizardDialog, onError)
+                masterActionExecutor.deliverECarbs(eCarbsGrams, eventTime, durationHours, totalDelayMinutes, notes, Sources.WizardDialog, onError, durationMinutes = durationMinutes)
             }
         }
     }

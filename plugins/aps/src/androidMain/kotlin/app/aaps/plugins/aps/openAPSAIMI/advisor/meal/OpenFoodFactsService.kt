@@ -68,55 +68,56 @@ class OpenFoodFactsService @Inject constructor(
         // OFF отдает БЖУ в отдельном объекте "nutriments"
         val nutriments = product.optJSONObject("nutriments")
 
-        // Пытаемся найти размер порции/упаковки для пересчета
-        var servingSizeStr = product.optString("serving_size", "")
-        if (servingSizeStr.isBlank()) {
-            servingSizeStr = product.optString("product_quantity", "")
+        // Отделяем размер одной порции (serving_size) от веса всей упаковки (product_quantity / quantity),
+        // чтобы не умножать БЖУ/100г на вес целой упаковки автоматически.
+        val servingSizeStr = product.optString("serving_size", "").trim()
+        val packageStr = product.optString("product_quantity", "").trim()
+            .ifBlank { product.optString("quantity", "").trim() }
+
+        val parsedServingGrams = extractWeightGrams(servingSizeStr).takeIf { it > 0.0 }
+        val parsedPackageGrams = extractWeightGrams(packageStr).takeIf { it > 0.0 }
+
+        val hasExplicitServingSize = parsedServingGrams != null
+        val ratio = if (hasExplicitServingSize) parsedServingGrams / 100.0 else 1.0
+
+        val carbsServing = nutriments?.optDouble("carbohydrates_serving")?.takeIf { it.isFinite() }
+        val proteinServing = nutriments?.optDouble("proteins_serving")?.takeIf { it.isFinite() }
+        val fatServing = nutriments?.optDouble("fat_serving")?.takeIf { it.isFinite() }
+        val kcalServing = nutriments?.optDouble("energy-kcal_serving")?.takeIf { it.isFinite() }
+
+        val hasAnyServingValue = carbsServing != null || proteinServing != null || fatServing != null || kcalServing != null
+
+        // Приоритет: 1. Значение на порцию (если есть), 2. Пересчитанное из 100г по serving_size, 3. База 100г
+        val carbs = carbsServing ?: (nutriments?.optDouble("carbohydrates_100g", 0.0)?.takeIf { it.isFinite() }?.times(ratio) ?: 0.0)
+        val protein = proteinServing ?: (nutriments?.optDouble("proteins_100g", 0.0)?.takeIf { it.isFinite() }?.times(ratio) ?: 0.0)
+        val fat = fatServing ?: (nutriments?.optDouble("fat_100g", 0.0)?.takeIf { it.isFinite() }?.times(ratio) ?: 0.0)
+        val calories = kcalServing ?: (nutriments?.optDouble("energy-kcal_100g", 0.0)?.takeIf { it.isFinite() }?.times(ratio) ?: 0.0)
+
+        val effectiveServingGrams = when {
+            parsedServingGrams != null -> parsedServingGrams
+            !hasAnyServingValue -> 100.0
+            else -> null
         }
-        if (servingSizeStr.isBlank()) {
-            servingSizeStr = product.optString("quantity", "")
+
+        val servingDesc = when {
+            servingSizeStr.isNotBlank() && (hasExplicitServingSize || hasAnyServingValue) -> servingSizeStr
+            hasAnyServingValue -> "1 serving"
+            else -> "100 g/ml"
         }
-
-        val packageSize = extractNumericValue(servingSizeStr)
-        val ratio = if (packageSize > 0) packageSize / 100.0 else 1.0
-
-        // Приоритет: 1. Значение на порцию (если есть), 2. Пересчитанное из 100г, 3. Просто 100г
-        val carbs = nutriments?.optDouble("carbohydrates_serving")?.takeIf { !it.isNaN() }
-            ?: (nutriments?.optDouble("carbohydrates_100g", 0.0)?.times(ratio) ?: 0.0)
-            
-        val protein = nutriments?.optDouble("proteins_serving")?.takeIf { !it.isNaN() }
-            ?: (nutriments?.optDouble("proteins_100g", 0.0)?.times(ratio) ?: 0.0)
-            
-        val fat = nutriments?.optDouble("fat_serving")?.takeIf { !it.isNaN() }
-            ?: (nutriments?.optDouble("fat_100g", 0.0)?.times(ratio) ?: 0.0)
-            
-        val calories = nutriments?.optDouble("energy-kcal_serving")?.takeIf { !it.isNaN() }
-            ?: (nutriments?.optDouble("energy-kcal_100g", 0.0)?.times(ratio) ?: 0.0)
-
-        // Формируем описание порции
-        val servingDesc = if (packageSize > 0) servingSizeStr else "100 g/ml"
 
         return ProductInfo(
             name = name,
-            carbs = if (carbs.isNaN()) 0.0 else carbs,
-            protein = if (protein.isNaN()) 0.0 else protein,
-            fat = if (fat.isNaN()) 0.0 else fat,
-            calories = if (calories.isNaN()) 0.0 else calories,
-            servingDescription = servingDesc
+            carbs = carbs.coerceAtLeast(0.0),
+            protein = protein.coerceAtLeast(0.0),
+            fat = fat.coerceAtLeast(0.0),
+            calories = calories.coerceAtLeast(0.0),
+            servingDescription = servingDesc,
+            servingGrams = effectiveServingGrams,
+            packageGrams = parsedPackageGrams
         )
     }
 
-    private fun extractNumericValue(input: String): Double {
-        if (input.isBlank()) return 0.0
-        return try {
-            // Ищем первое число в строке (может быть с точкой)
-            val regex = Regex("(\\d+[.,]?\\d*)")
-            val match = regex.find(input)
-            match?.value?.replace(',', '.')?.toDouble() ?: 0.0
-        } catch (e: Exception) {
-            0.0
-        }
-    }
+    internal fun extractWeightGrams(input: String): Double = extractServingWeightGrams(input)
 
     data class ProductInfo(
         val name: String,
@@ -124,6 +125,51 @@ class OpenFoodFactsService @Inject constructor(
         val protein: Double,
         val fat: Double,
         val calories: Double,
-        val servingDescription: String
+        val servingDescription: String,
+        val servingGrams: Double? = null,
+        val packageGrams: Double? = null
     )
+}
+
+/**
+ * Extracts serving/package mass in grams (or ml for liquids) from strings like:
+ * - "2 slices (60g)" -> 60.0
+ * - "1 bar (50 g)" -> 50.0
+ * - "Net weight: 500ml e" -> 500.0
+ * - "0.5 l" -> 500.0
+ * - "250" -> 250.0
+ * Returns 0.0 when no reliable weight/volume can be parsed (e.g. "2 slices" without grams).
+ */
+internal fun extractServingWeightGrams(input: String): Double {
+    val trimmed = input.trim()
+    if (trimmed.isBlank()) return 0.0
+
+    val unitPattern = """(\d+(?:[.,]\d+)?)\s*(kg|кг|g|г|гр|ml|мл|l|л)\b"""
+    val parenRegex = Regex("""\(\s*$unitPattern\s*\)""", RegexOption.IGNORE_CASE)
+    val unitRegex = Regex(unitPattern, RegexOption.IGNORE_CASE)
+    val plainNumberRegex = Regex("""^\d+(?:[.,]\d+)?$""")
+
+    fun parseMatch(match: MatchResult): Double {
+        val raw = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return 0.0
+        if (!raw.isFinite() || raw <= 0.0) return 0.0
+        val unit = match.groupValues[2].lowercase()
+        val multiplier = when (unit) {
+            "kg", "кг", "l", "л" -> 1000.0
+            else -> 1.0
+        }
+        return raw * multiplier
+    }
+
+    // 1. Prefer explicit unit inside parentheses, e.g. "2 slices (60g)"
+    parenRegex.find(trimmed)?.let { return parseMatch(it) }
+
+    // 2. Otherwise prefer explicit weight/volume unit anywhere in the string, e.g. "Net weight: 500ml e"
+    unitRegex.find(trimmed)?.let { return parseMatch(it) }
+
+    // 3. Finally accept pure numeric string (e.g. product_quantity = "250")
+    if (plainNumberRegex.matches(trimmed)) {
+        return trimmed.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+    }
+
+    return 0.0
 }

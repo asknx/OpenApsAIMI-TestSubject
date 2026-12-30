@@ -97,7 +97,7 @@ class FoodRecognitionService(
             )
         }
         val apiKey = getApiKey(provider.providerId)
-        
+
         if (apiKey.isBlank() && provider.providerId != "CUSTOM") {
             return@withContext FoodAnalysisPrompt.emptyErrorResult(
                 "API Key Missing",
@@ -106,9 +106,49 @@ class FoodRecognitionService(
         }
 
         val glucoseContext = fetchGlucoseContext()
-        
+
         try {
             return@withContext provider.estimateFromImage(bitmap, userDescription, apiKey, glucoseContext)
+        } catch (e: Exception) {
+            return@withContext FoodAnalysisPrompt.emptyErrorResult(
+                "Error",
+                "${provider.displayName} Error: ${e.message}"
+            )
+        }
+    }
+
+    /**
+     * Estimate carbs, fat/protein, and absorption kinetics from a text description without a photo.
+     */
+    suspend fun estimateCarbsFromText(userDescription: String): EstimationResult = withContext(Dispatchers.IO) {
+        val trimmed = userDescription.trim()
+        if (trimmed.length < 3) {
+            return@withContext FoodAnalysisPrompt.emptyErrorResult(
+                "Invalid Description",
+                "Please enter at least 3 characters describing the meal."
+            )
+        }
+        val provider = try {
+            getProvider()
+        } catch (e: Exception) {
+            return@withContext FoodAnalysisPrompt.emptyErrorResult(
+                "Configuration Error",
+                e.message ?: "Invalid AI configuration"
+            )
+        }
+        val apiKey = getApiKey(provider.providerId)
+
+        if (apiKey.isBlank() && provider.providerId != "CUSTOM") {
+            return@withContext FoodAnalysisPrompt.emptyErrorResult(
+                "API Key Missing",
+                "Please configure ${provider.displayName} API key in AIMI Preferences."
+            )
+        }
+
+        val glucoseContext = fetchGlucoseContext()
+
+        try {
+            return@withContext provider.estimateFromText(trimmed, apiKey, glucoseContext)
         } catch (e: Exception) {
             return@withContext FoodAnalysisPrompt.emptyErrorResult(
                 "Error",

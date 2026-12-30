@@ -70,11 +70,33 @@ data class WizardDialogUiState(
     val hasResult: Boolean = false,
     val okVisible: Boolean = false,
 
-    // Carbs type split (computed from carbs + carbsType)
+    // Carbs type split (computed from carbs + carbsType OR manual FPU)
     val effectiveCarbs: Int = 0,
     val eCarbs: Int = 0,
     val eCarbsDelayMinutes: Int = 0,
     val eCarbsDurationHours: Int = 0,
+    val eCarbsDurationMinutes: Int = 0,
+    val eCarbsDelayClampedToZero: Boolean = false,
+
+    // Manual Fat/Protein (Warsaw FPU)
+    val fpuSectionEnabled: Boolean = false,
+    val fatGrams: Double = 0.0,
+    val proteinGrams: Double = 0.0,
+    val fpuECarbsEnabled: Boolean = false,
+    val fpuDelayOverrideMin: Int? = null,
+    val fpuDurationOverrideMin: Int? = null,
+    val fpuUnits: Double = 0.0,
+    val fpuKcal: Double = 0.0,
+    val fpuBelowThreshold: Boolean = false,
+    val fpuClampedToMax: Boolean = false,
+    val fpuThresholdFpu: Double = 1.0,
+    val fpuMaxECarbsGrams: Int = 100,
+    val fpuMinDelayMin: Int = 30,
+    val fpuMaxDelayMin: Int = 180,
+    val fpuMinDurationMin: Int = 60,
+    val fpuMaxDurationMin: Int = 480,
+    val fpuPresetConflictHint: Boolean = false,
+    val fpuDisabledByPresetHint: Boolean = false,
 
     // BG source info
     val hasBgData: Boolean = false,

@@ -74,6 +74,7 @@ object SmbInstructionExecutor {
         /** Sport thérapie ou activité AIMI : pas de HighBgOverride ni SMB forcé par override. */
         val exerciseInsulinLockout: Boolean = false,
         val lateFatRiseFlag: Boolean,
+        val hasActiveOrFutureECarbs: Boolean = false,
         val highCarbRunTime: Long?,
         val threshold: Double?,
         val dateUtil: DateUtil,
@@ -425,7 +426,8 @@ object SmbInstructionExecutor {
         }
         var smbDecision = (alpha * optimalBasalMpc + (1 - alpha) * finalInsulinDose).toFloat()
 
-        val suspectedLateFatMeal = input.highCarbTime && hooks.runtimeToMinutes(input.highCarbRunTime) > 90
+        val suspectedLateFatMeal = !input.hasActiveOrFutureECarbs &&
+            input.highCarbTime && hooks.runtimeToMinutes(input.highCarbRunTime) > 90
         smbDecision = hooks.applySafety(
             input.mealData,
             smbDecision,
@@ -459,7 +461,7 @@ object SmbInstructionExecutor {
             SmbDampingUsecase.Input(
                 smbDecision = smbDecision.toDouble(),
                 exercise = input.sportTime,
-                suspectedLateFatMeal = input.lateFatRiseFlag,
+                suspectedLateFatMeal = !input.hasActiveOrFutureECarbs && input.lateFatRiseFlag,
                 mealModeRun = mealModeRun,
                 highBgRiseActive = highBgRiseActive
             )
