@@ -184,6 +184,34 @@ class UnifiedActivityProviderMTR @Inject constructor(
             return null
         }
     }
+
+    fun getAverageHeartRate(windowMs: Long): Double? {
+        val mode = getMode()
+        if (mode == MODE_DISABLED) return null
+
+        val now = System.currentTimeMillis()
+        val start = now - windowMs
+
+        return try {
+            val records = runBlocking { persistenceLayer.getHeartRatesFromTimeToTime(start, now) }
+                .filter { it.beatsPerMinute > 0.0 }
+            if (records.isEmpty()) return null
+
+            val filtered = when (mode) {
+                MODE_PREFER_WEAR -> records.filter { isWearDevice(it.device) }
+                MODE_HEALTH_CONNECT_ONLY -> records.filter { it.device == SOURCE_HC }
+                MODE_AUTO_FALLBACK -> {
+                    val wear = records.filter { isWearDevice(it.device) }
+                    wear.ifEmpty { records.filter { it.device == SOURCE_HC } }
+                }
+                else -> emptyList()
+            }
+            if (filtered.isEmpty()) null else filtered.map { it.beatsPerMinute }.average()
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "[$TAG] Error fetching average HR", e)
+            null
+        }
+    }
     
     // Helpers
     

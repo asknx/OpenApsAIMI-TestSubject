@@ -3,20 +3,26 @@
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.sharedPreferences.SP
-import app.aaps.core.keys.StringKey
+import app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.AuditorAIService
+import app.aaps.plugins.aps.openAPSAIMI.llm.AimiLlmConfigResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.AppScope
 
 /**
  * 🤖 AIMI LLM Physiological Analyzer - MTR Implementation
+ *
+ * Uses shared [AimiLlmConfigResolver] so all 9 providers and per-provider
+ * selected models (including CustomManual) stay synchronized with AIMI 4.0 settings.
  */
 @SingleIn(AppScope::class)
 class AIMILLMPhysioAnalyzerMTR @Inject constructor(
@@ -25,13 +31,12 @@ class AIMILLMPhysioAnalyzerMTR @Inject constructor(
     private val context: android.content.Context,
     private val geminiOAuthManager: app.aaps.plugins.aps.openAPSAIMI.llm.gemini.GeminiOAuthManager
 ) {
-    
+
     companion object {
         private const val TAG = "LLMPhysioAnalyzer"
-        private const val TIMEOUT_MS = 10_000L
-        private const val OPENAI_API_URL = "https://api.openai.com/v1/chat/completions"
-        private const val CLAUDE_API_URL = "https://api.anthropic.com/v1/messages"
-        private const val DEEPSEEK_API_URL = "https://api.deepseek.com/v1/chat/completions"
+        private const val TIMEOUT_MS = 15_000L
+        private const val SYSTEM_INSTRUCTION =
+            "You are an expert diabetes physiologist. Provide a brief, safe summary (2 sentences max) in the user's language (Russian if system locale is ru, otherwise English). Never prescribe specific insulin doses."
     }
 
     private val geminiResolver = app.aaps.plugins.aps.openAPSAIMI.llm.gemini.GeminiModelResolver(context)
@@ -39,170 +44,169 @@ class AIMILLMPhysioAnalyzerMTR @Inject constructor(
     fun analyze(
         features: PhysioFeaturesMTR,
         baseline: PhysioBaselineMTR,
-        context: PhysioContextMTR
+        physioContext: PhysioContextMTR
     ): String {
-        val provider = sp.getString(StringKey.AimiAdvisorProvider.key, "GEMINI")
-        val apiKey = getAPIKey(provider)
-        val oauthToken: String? = null
-
-        if (apiKey.isBlank() && !provider.contains("custom", ignoreCase = true)) {
-            aapsLogger.warn(LTag.APS, "[$TAG] No API key configured for $provider")
+        val config = AimiLlmConfigResolver.resolve(sp)
+        if (!config.isConfigured()) {
+            aapsLogger.warn(LTag.APS, "[$TAG] LLM provider ${config.provider.id} is not configured")
             return ""
         }
-        
+
+        val prompt = buildPrompt(features, baseline, physioContext)
+
         return try {
             runBlocking {
                 withTimeout(TIMEOUT_MS) {
                     withContext(Dispatchers.IO) {
-                        val p = provider.lowercase()
-                        when {
-                            p.contains("gpt") || p.contains("openai") -> analyzeWithGPT(features, baseline, context, apiKey)
-                            p.contains("gemini") -> analyzeWithGemini(features, baseline, context, apiKey, oauthToken)
-                            p.contains("claude") -> analyzeWithClaude(features, baseline, context, apiKey)
-                            p.contains("deepseek") -> analyzeWithDeepSeek(features, baseline, context, apiKey)
-                            p.contains("glm") -> analyzeWithGlm(features, baseline, context, apiKey)
-                            p.contains("grok") -> analyzeWithOpenAICompatible(features, baseline, context, apiKey, "https://api.x.ai/v1/chat/completions", sp.getString(StringKey.AimiAdvisorModel.key, "grok-4.7").ifBlank { "grok-4.7" })
-                            p.contains("openrouter") -> analyzeWithOpenAICompatible(features, baseline, context, apiKey, "https://openrouter.ai/api/v1/chat/completions", sp.getString(StringKey.AimiAdvisorModel.key, "anthropic/claude-sonnet-4-6").ifBlank { "anthropic/claude-sonnet-4-6" })
-                            p.contains("groq") -> analyzeWithOpenAICompatible(features, baseline, context, apiKey, "https://api.groq.com/openai/v1/chat/completions", sp.getString(StringKey.AimiAdvisorModel.key, "llama-3.3-70b-versatile").ifBlank { "llama-3.3-70b-versatile" })
-                            p.contains("custom") -> {
-                                val url = app.aaps.plugins.aps.openAPSAIMI.advisor.auditor.AuditorAIService.normalizeEndpointUrl(sp.getString(StringKey.AimiAdvisorCustomUrl.key, ""))
-                                val model = sp.getString(StringKey.AimiAdvisorModel.key, "custom-model").ifBlank { "custom-model" }
-                                analyzeWithOpenAICompatible(features, baseline, context, apiKey, url, model)
+                        when (config.provider) {
+                            AimiLlmConfigResolver.Provider.GEMINI ->
+                                analyzeWithGemini(prompt, config.apiKey, config.model)
+                            AimiLlmConfigResolver.Provider.CLAUDE ->
+                                analyzeWithClaude(prompt, config.apiKey, config.model)
+                            AimiLlmConfigResolver.Provider.OPENAI,
+                            AimiLlmConfigResolver.Provider.DEEPSEEK,
+                            AimiLlmConfigResolver.Provider.GLM,
+                            AimiLlmConfigResolver.Provider.GROK,
+                            AimiLlmConfigResolver.Provider.OPENROUTER,
+                            AimiLlmConfigResolver.Provider.GROQ ->
+                                analyzeWithOpenAICompatible(
+                                    prompt = prompt,
+                                    apiKey = config.apiKey,
+                                    url = config.provider.defaultEndpointUrl,
+                                    model = config.model
+                                )
+                            AimiLlmConfigResolver.Provider.CUSTOM -> {
+                                val normalized = AuditorAIService.normalizeEndpointUrl(config.customUrl.orEmpty())
+                                analyzeWithOpenAICompatible(
+                                    prompt = prompt,
+                                    apiKey = config.apiKey,
+                                    url = normalized,
+                                    model = config.model
+                                )
                             }
-                            else -> ""
                         }
                     }
                 }
             }
         } catch (e: Exception) {
-            aapsLogger.warn(LTag.APS, "[$TAG] LLM analysis failed", e)
+            aapsLogger.warn(LTag.APS, "[$TAG] LLM analysis failed: ${e.message}", e)
             ""
         }
     }
 
-    private fun analyzeWithGemini(
-        features: PhysioFeaturesMTR,
-        baseline: PhysioBaselineMTR,
-        context: PhysioContextMTR,
-        apiKey: String,
-        oauthToken: String?
-    ): String {
-        val prompt = buildPrompt(features, baseline, context)
-        val primaryModel = geminiResolver.resolveGenerateContentModel(apiKey, oauthToken, "gemini-3.1-pro")
-        
+    private fun analyzeWithGemini(prompt: String, apiKey: String, configuredModel: String): String {
+        val primaryModel = geminiResolver.resolveGenerateContentModel(apiKey, null, configuredModel)
         return try {
-            executeGeminiRequest(apiKey, oauthToken, prompt, primaryModel)
-        } catch (e: Exception) {
-            executeGeminiRequest(apiKey, oauthToken, prompt, "gemini-3.8-flash")
+            executeGeminiRequest(apiKey, prompt, primaryModel)
+        } catch (_: Exception) {
+            if (primaryModel != AimiLlmConfigResolver.Provider.GEMINI.defaultModel) {
+                executeGeminiRequest(apiKey, prompt, AimiLlmConfigResolver.Provider.GEMINI.defaultModel)
+            } else {
+                ""
+            }
         }
     }
 
-    private fun executeGeminiRequest(apiKey: String?, oauthToken: String?, prompt: String, modelId: String): String {
-        val urlStr = if (oauthToken != null) {
-            "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent"
-        } else {
-            geminiResolver.getGenerateContentUrl(modelId, apiKey)
-        }
-        
+    private fun executeGeminiRequest(apiKey: String, prompt: String, modelId: String): String {
+        val urlStr = geminiResolver.getGenerateContentUrl(modelId, apiKey)
         val requestBody = JSONObject().apply {
-            put("contents", org.json.JSONArray().apply {
+            put("contents", JSONArray().apply {
                 put(JSONObject().apply {
                     put("role", "user")
-                    put("parts", org.json.JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("text", prompt)
-                        })
+                    put("parts", JSONArray().apply {
+                        put(JSONObject().apply { put("text", "$SYSTEM_INSTRUCTION\n\n$prompt") })
                     })
                 })
             })
             put("generationConfig", JSONObject().apply {
-                put("maxOutputTokens", 150)
+                put("maxOutputTokens", 180)
                 put("temperature", 0.3)
             })
         }
-        
-        val headers = mutableMapOf<String, String>()
-        headers["Content-Type"] = "application/json"
-        if (oauthToken != null) {
-            headers["Authorization"] = "Bearer $oauthToken"
-            geminiOAuthManager.getProjectId()?.let { 
-                if (it.isNotEmpty()) headers["x-goog-user-project"] = it
-            }
-        }
-        
-        val response = makeAPICall(urlStr, requestBody.toString(), headers)
-        return parseGeminiResponse(response)
+        val headers = mapOf("Content-Type" to "application/json")
+        return parseGeminiResponse(makeAPICall(urlStr, requestBody.toString(), headers))
     }
 
-    private fun analyzeWithGPT(features: PhysioFeaturesMTR, baseline: PhysioBaselineMTR, context: PhysioContextMTR, apiKey: String): String {
-        val prompt = buildPrompt(features, baseline, context)
+    private fun analyzeWithClaude(prompt: String, apiKey: String, model: String): String {
         val requestBody = JSONObject().apply {
-            put("model", "gpt-6.1-sol")
-            put("messages", org.json.JSONArray().apply {
-                put(JSONObject().apply {
-                    put("role", "system")
-                    put("content", "You are an expert diabetes physiologist. Brief insights only.")
-                })
-                put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", prompt)
-                })
+            put("model", model)
+            put("system", SYSTEM_INSTRUCTION)
+            put("max_tokens", 180)
+            put("messages", JSONArray().apply {
+                put(JSONObject().apply { put("role", "user"); put("content", prompt) })
             })
-            put("max_completion_tokens", 150)
+        }
+        val headers = mapOf(
+            "x-api-key" to apiKey,
+            "anthropic-version" to "2023-06-01",
+            "Content-Type" to "application/json"
+        )
+        return parseClaudeResponse(
+            makeAPICall(AimiLlmConfigResolver.Provider.CLAUDE.defaultEndpointUrl, requestBody.toString(), headers)
+        )
+    }
+
+    private fun analyzeWithOpenAICompatible(
+        prompt: String,
+        apiKey: String,
+        url: String,
+        model: String
+    ): String {
+        val requestBody = JSONObject().apply {
+            put("model", model)
+            put("messages", JSONArray().apply {
+                put(JSONObject().apply { put("role", "system"); put("content", SYSTEM_INSTRUCTION) })
+                put(JSONObject().apply { put("role", "user"); put("content", prompt) })
+            })
+            if (url.contains("api.openai.com")) {
+                put("max_completion_tokens", 180)
+            } else {
+                put("max_tokens", 180)
+            }
             put("temperature", 0.3)
         }
-        val response = makeAPICall(OPENAI_API_URL, requestBody.toString(), mapOf("Authorization" to "Bearer $apiKey", "Content-Type" to "application/json"))
-        return parseGPTResponse(response)
-    }
-
-    private fun analyzeWithClaude(features: PhysioFeaturesMTR, baseline: PhysioBaselineMTR, context: PhysioContextMTR, apiKey: String): String {
-        val prompt = buildPrompt(features, baseline, context)
-        val requestBody = JSONObject().apply {
-            put("model", "claude-sonnet-4-6")
-            put("max_tokens", 150)
-            put("messages", org.json.JSONArray().apply {
-                put(JSONObject().apply { put("role", "user"); put("content", prompt) })
-            })
+        val headers = mutableMapOf("Content-Type" to "application/json")
+        if (apiKey.isNotBlank()) headers["Authorization"] = "Bearer $apiKey"
+        if (url.contains("openrouter.ai")) {
+            headers["HTTP-Referer"] = "https://androidaps.org"
+            headers["X-Title"] = "AndroidAPS AIMI"
         }
-        val response = makeAPICall(CLAUDE_API_URL, requestBody.toString(), mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01", "Content-Type" to "application/json"))
-        return parseClaudeResponse(response)
+        return parseGPTResponse(makeAPICall(url, requestBody.toString(), headers))
     }
 
-    private fun analyzeWithDeepSeek(features: PhysioFeaturesMTR, baseline: PhysioBaselineMTR, context: PhysioContextMTR, apiKey: String): String {
-        val prompt = buildPrompt(features, baseline, context)
-        val requestBody = JSONObject().apply {
-            put("model", "deepseek-v4-pro")
-            put("messages", org.json.JSONArray().apply {
-                put(JSONObject().apply { put("role", "system"); put("content", "Expert physiologist. Brief insights.") })
-                put(JSONObject().apply { put("role", "user"); put("content", prompt) })
-            })
-            put("max_tokens", 150)
+    internal fun buildPrompt(
+        features: PhysioFeaturesMTR,
+        baseline: PhysioBaselineMTR,
+        physioContext: PhysioContextMTR
+    ): String {
+        val langHint = if (Locale.getDefault().language.startsWith("ru")) "Russian" else "English"
+        return buildString {
+            appendLine("Physiological snapshot (respond briefly in $langHint):")
+            appendLine("- State: ${physioContext.state} (confidence=${"%.0f".format(physioContext.confidence * 100)}%)")
+            appendLine("- Sleep: ${"%.1f".format(features.sleepDurationHours)}h (efficiency=${"%.0f".format(features.sleepEfficiency * 100)}%, fragmentation=${"%.2f".format(features.sleepFragmentation)}, baseline=${"%.1f".format(baseline.sleepDuration.p50)}h)")
+            appendLine("- HRV RMSSD: ${"%.1f".format(features.hrvMeanRMSSD)}ms (trend=${"%.2f".format(features.hrvTrend)}, z=${"%.2f".format(physioContext.hrvDeviationZ)}, baseline=${"%.1f".format(baseline.hrvRMSSD.p50)}ms)")
+            appendLine("- Resting HR: ${features.rhrMorning} bpm (z=${"%.2f".format(features.rhrDeviation)}, baseline=${"%.0f".format(baseline.morningRHR.p50)} bpm)")
+            appendLine("- Steps daily avg: ${features.stepsDailyAverage} (trend=${"%.2f".format(features.stepsTrend)})")
+            appendLine("- Flags: poorSleep=${physioContext.poorSleepDetected}, hrvDepressed=${physioContext.hrvDepressed}, rhrElevated=${physioContext.rhrElevated}")
+            appendLine("Explain what this means for insulin sensitivity trends today without prescribing doses.")
         }
-        val response = makeAPICall(DEEPSEEK_API_URL, requestBody.toString(), mapOf("Authorization" to "Bearer $apiKey", "Content-Type" to "application/json"))
-        return parseGPTResponse(response)
     }
 
-    private fun buildPrompt(features: PhysioFeaturesMTR, baseline: PhysioBaselineMTR, context: PhysioContextMTR): String {
-        return "Metrics: Sleep=${features.sleepDurationHours}h, HRV=${features.hrvMeanRMSSD}ms. State: ${context.state}."
-    }
+    private fun parseGPTResponse(response: String): String = try {
+        JSONObject(response).getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content").trim()
+    } catch (_: Exception) { "" }
 
-    private fun parseGPTResponse(response: String): String {
-        return try {
-            JSONObject(response).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
-        } catch (e: Exception) { "" }
-    }
+    private fun parseGeminiResponse(response: String): String = try {
+        JSONObject(response).getJSONArray("candidates").getJSONObject(0)
+            .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+            .getString("text").trim()
+    } catch (_: Exception) { "" }
 
-    private fun parseGeminiResponse(response: String): String {
-        return try {
-            JSONObject(response).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").trim()
-        } catch (e: Exception) { "" }
-    }
-
-    private fun parseClaudeResponse(response: String): String {
-        return try {
-            JSONObject(response).getJSONArray("content").getJSONObject(0).getString("text").trim()
-        } catch (e: Exception) { "" }
-    }
+    private fun parseClaudeResponse(response: String): String = try {
+        JSONObject(response).getJSONArray("content").getJSONObject(0)
+            .getString("text").trim()
+    } catch (_: Exception) { "" }
 
     private fun makeAPICall(url: String, body: String, headers: Map<String, String>): String {
         val connection = URL(url).openConnection() as HttpURLConnection
@@ -214,69 +218,12 @@ class AIMILLMPhysioAnalyzerMTR @Inject constructor(
             connection.readTimeout = TIMEOUT_MS.toInt()
             headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
             connection.outputStream.use { it.write(body.toByteArray()) }
-            if (connection.responseCode != 200) throw Exception("HTTP ${connection.responseCode}")
+            if (connection.responseCode !in 200..299) {
+                throw Exception("HTTP ${connection.responseCode}")
+            }
             return connection.inputStream.bufferedReader().use { it.readText() }
         } finally {
             connection.disconnect()
-        }
-    }
-
-    private fun analyzeWithGlm(features: PhysioFeaturesMTR, baseline: PhysioBaselineMTR, context: PhysioContextMTR, apiKey: String): String {
-        val prompt = buildPrompt(features, baseline, context)
-        val requestBody = JSONObject().apply {
-            put("model", "glm-5.3-flash")
-            put("messages", org.json.JSONArray().apply {
-                put(JSONObject().apply { put("role", "system"); put("content", "Expert physiologist. Brief insights.") })
-                put(JSONObject().apply { put("role", "user"); put("content", prompt) })
-            })
-            put("max_tokens", 150)
-        }
-        val response = makeAPICall("https://open.bigmodel.cn/api/paas/v4/chat/completions", requestBody.toString(), mapOf("Authorization" to "Bearer $apiKey", "Content-Type" to "application/json"))
-        return parseGPTResponse(response)
-    }
-
-    private fun analyzeWithOpenAICompatible(
-        features: PhysioFeaturesMTR,
-        baseline: PhysioBaselineMTR,
-        context: PhysioContextMTR,
-        apiKey: String,
-        url: String,
-        model: String
-    ): String {
-        val prompt = buildPrompt(features, baseline, context)
-        val requestBody = JSONObject().apply {
-            put("model", model)
-            put("messages", org.json.JSONArray().apply {
-                put(JSONObject().apply { put("role", "system"); put("content", "Expert physiologist. Brief insights.") })
-                put(JSONObject().apply { put("role", "user"); put("content", prompt) })
-            })
-            put("max_tokens", 150)
-        }
-        val headers = mutableMapOf(
-            "Authorization" to "Bearer $apiKey",
-            "Content-Type" to "application/json"
-        )
-        if (url.contains("openrouter")) {
-            headers["HTTP-Referer"] = "https://androidaps.org"
-            headers["X-Title"] = "AndroidAPS AIMI"
-        }
-        val response = makeAPICall(url, requestBody.toString(), headers)
-        return parseGPTResponse(response)
-    }
-
-    private fun getAPIKey(provider: String): String {
-        val p = provider.lowercase()
-        return when {
-            p.contains("gpt") || p.contains("openai") -> sp.getString(StringKey.AimiAdvisorOpenAIKey.key, "")
-            p.contains("gemini") -> sp.getString(StringKey.AimiAdvisorGeminiKey.key, "")
-            p.contains("claude") -> sp.getString(StringKey.AimiAdvisorClaudeKey.key, "")
-            p.contains("deepseek") -> sp.getString(StringKey.AimiAdvisorDeepSeekKey.key, "")
-            p.contains("glm") -> sp.getString(StringKey.AimiAdvisorGlmKey.key, "")
-            p.contains("grok") -> sp.getString(StringKey.AimiAdvisorGrokKey.key, "")
-            p.contains("openrouter") -> sp.getString(StringKey.AimiAdvisorOpenRouterKey.key, "")
-            p.contains("groq") -> sp.getString(StringKey.AimiAdvisorGroqKey.key, "")
-            p.contains("custom") -> sp.getString(StringKey.AimiAdvisorCustomKey.key, "")
-            else -> ""
         }
     }
 }

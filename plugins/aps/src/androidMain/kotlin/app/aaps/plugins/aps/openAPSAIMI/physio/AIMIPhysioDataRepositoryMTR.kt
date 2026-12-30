@@ -12,6 +12,8 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
+import app.aaps.core.interfaces.sharedPreferences.SP
+import app.aaps.core.keys.BooleanKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -46,6 +48,7 @@ import kotlin.math.sqrt
 @SingleIn(AppScope::class)
 class AIMIPhysioDataRepositoryMTR @Inject constructor(
     private val context: Context,
+    private val sp: SP,
     private val aapsLogger: AAPSLogger
 ) {
     
@@ -279,16 +282,52 @@ class AIMIPhysioDataRepositoryMTR @Inject constructor(
                             val latestEnd = recentSessions.maxOf { it.endTime }
                             val earliestStart = recentSessions.minOf { it.startTime }
 
+                            // Aggregate real sleep stages from Health Connect when provided (no fake 0.85 fallback)
+                            var deepMin = 0
+                            var remMin = 0
+                            var lightMin = 0
+                            var awakeMin = 0
+                            var awakeTransitions = 0
+                            val allStages = recentSessions.flatMap { it.stages }
+                            allStages.forEach { stage ->
+                                val durMin = ((stage.endTime.toEpochMilli() - stage.startTime.toEpochMilli()) / 60_000L)
+                                    .toInt().coerceAtLeast(0)
+                                when (stage.stage) {
+                                    SleepSessionRecord.STAGE_TYPE_DEEP -> deepMin += durMin
+                                    SleepSessionRecord.STAGE_TYPE_REM -> remMin += durMin
+                                    SleepSessionRecord.STAGE_TYPE_LIGHT,
+                                    SleepSessionRecord.STAGE_TYPE_SLEEPING -> lightMin += durMin
+                                    SleepSessionRecord.STAGE_TYPE_AWAKE,
+                                    SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
+                                    SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> {
+                                        awakeMin += durMin
+                                        awakeTransitions++
+                                    }
+                                }
+                            }
+                            val stagedTotalMin = deepMin + remMin + lightMin + awakeMin
+                            val asleepMin = deepMin + remMin + lightMin
+                            val efficiency = if (stagedTotalMin > 0) {
+                                (asleepMin.toDouble() / stagedTotalMin.toDouble()).coerceIn(0.0, 1.0)
+                            } else {
+                                0.0
+                            }
+                            val fragmentation = if (stagedTotalMin > 0) {
+                                (awakeTransitions / (stagedTotalMin / 60.0).coerceAtLeast(1.0) / 5.0).coerceIn(0.0, 1.0)
+                            } else {
+                                0.0
+                            }
+
                             val sleepData = SleepDataMTR(
                                 startTime = earliestStart.toEpochMilli(),
                                 endTime = latestEnd.toEpochMilli(),
                                 durationHours = totalDurationHours,
-                                efficiency = 0.85, // Conservative estimate
-                                deepSleepMinutes = 0,
-                                remSleepMinutes = 0,
-                                lightSleepMinutes = 0,
-                                awakeMinutes = 0,
-                                fragmentationScore = 0.0
+                                efficiency = efficiency,
+                                deepSleepMinutes = deepMin,
+                                remSleepMinutes = remMin,
+                                lightSleepMinutes = lightMin,
+                                awakeMinutes = awakeMin,
+                                fragmentationScore = fragmentation
                             )
                             
                             cache[cacheKey] = CachedData(sleepData, System.currentTimeMillis())
@@ -353,7 +392,7 @@ class AIMIPhysioDataRepositoryMTR @Inject constructor(
                                 rmssd = record.heartRateVariabilityMillis,
                                 source = record.metadata.dataOrigin.packageName
                             )
-                        }
+                        }.sortedBy { it.timestamp }
                         
                         cache[cacheKey] = CachedData(hrvList, System.currentTimeMillis())
                         
@@ -639,11 +678,14 @@ class AIMIPhysioDataRepositoryMTR @Inject constructor(
         
         return try {
             // 📊 DIAGNOSTIC: Log each fetch result individually
-            val sleep = fetchSleepData()
-            aapsLogger.info(LTag.APS, "[$TAG] 📊 FETCH RESULT - Sleep: ${if (sleep != null) "${sleep.durationHours.format(1)}h" else "NULL (no data)"}")
+            val sleepEnabled = sp.getBoolean(BooleanKey.AimiPhysioSleepDataEnable.key, true)
+            val hrvEnabled = sp.getBoolean(BooleanKey.AimiPhysioHRVDataEnable.key, true)
+
+            val sleep = if (sleepEnabled) fetchSleepData() else null
+            aapsLogger.info(LTag.APS, "[$TAG] 📊 FETCH RESULT - Sleep: ${when { !sleepEnabled -> "DISABLED"; sleep != null -> "${sleep.durationHours.format(1)}h"; else -> "NULL (no data)" }}")
             
-            val hrv = fetchHRVData(daysBack)
-            aapsLogger.info(LTag.APS, "[$TAG] 📊 FETCH RESULT - HRV: ${hrv.size} samples ${if (hrv.isEmpty()) "(empty - no HRV data in HC)" else ""}")
+            val hrv = if (hrvEnabled) fetchHRVData(daysBack) else emptyList()
+            aapsLogger.info(LTag.APS, "[$TAG] 📊 FETCH RESULT - HRV: ${if (!hrvEnabled) "DISABLED" else "${hrv.size} samples"}")
             
             val rhr = fetchMorningRHR(daysBack)
             aapsLogger.info(LTag.APS, "[$TAG] 📊 FETCH RESULT - RHR: ${rhr.size} samples ${if (rhr.isEmpty()) "(empty - no morning HR data)" else ""}")

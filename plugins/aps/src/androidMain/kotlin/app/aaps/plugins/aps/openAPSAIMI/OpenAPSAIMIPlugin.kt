@@ -149,7 +149,8 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
     private val aimiBackupManager: AimiBackupManager, // ☁️ Cloud Backup Manager (Force Init)
     private val geminiOAuthManager: app.aaps.plugins.aps.openAPSAIMI.llm.gemini.GeminiOAuthManager,
     private val logcatExporter: app.aaps.plugins.aps.openAPSAIMI.utils.LogcatExporter,
-    private val nightAlarmEngine: app.aaps.plugins.aps.openAPSAIMI.nightalarm.NightAlarmEngine
+    private val nightAlarmEngine: app.aaps.plugins.aps.openAPSAIMI.nightalarm.NightAlarmEngine,
+    private val healthConnectBgExporter: app.aaps.plugins.aps.openAPSAIMI.physio.HealthConnectBgExporter
 ) : app.aaps.core.interfaces.plugin.PluginBaseWithPreferences(
     PluginDescription()
         .mainType(PluginType.APS)
@@ -220,6 +221,12 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
             aapsLogger.info(LTag.APS, "✅ AIMI NightAlarmEngine started successfully")
         } catch (e: Exception) {
             aapsLogger.error(LTag.APS, "❌ Failed to start AIMI NightAlarmEngine", e)
+        }
+
+        try {
+            healthConnectBgExporter.start()
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "❌ Failed to start HealthConnectBgExporter", e)
         }
 
         physioJob?.cancel()
@@ -314,6 +321,12 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
             aapsLogger.info(LTag.APS, "🛑 AIMI NightAlarmEngine stopped")
         } catch (e: Exception) {
             aapsLogger.error(LTag.APS, "Error stopping AIMI NightAlarmEngine", e)
+        }
+
+        try {
+            healthConnectBgExporter.stop()
+        } catch (e: Exception) {
+            aapsLogger.error(LTag.APS, "Error stopping HealthConnectBgExporter", e)
         }
 
         try {
@@ -1271,7 +1284,9 @@ open class OpenAPSAIMIPlugin  @Inject constructor(
                     BooleanKey.AimiPhysioSleepDataEnable,
                     BooleanKey.AimiPhysioHRVDataEnable,
                     BooleanKey.AimiPhysioLLMAnalysisEnable,
-                    BooleanKey.AimiPhysioDebugLogs
+                    BooleanKey.AimiHealthConnectWriteBgEnable,
+                    BooleanKey.AimiPhysioDebugLogs,
+                    DoubleKey.AimiContextActivityTargetMgDl
                 )
             ),
 

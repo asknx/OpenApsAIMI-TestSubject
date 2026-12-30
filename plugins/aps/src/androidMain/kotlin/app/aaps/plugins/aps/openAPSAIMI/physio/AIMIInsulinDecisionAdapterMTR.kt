@@ -280,7 +280,7 @@ class AIMIInsulinDecisionAdapterMTR @Inject constructor(
      * Applies HARD SAFETY CAPS to all multipliers
      * CRITICAL: This is the final safety gate
      */
-    private fun applyHardCaps(multipliers: PhysioMultipliersMTR): PhysioMultipliersMTR {
+    internal fun applyHardCaps(multipliers: PhysioMultipliersMTR): PhysioMultipliersMTR {
         
         val cappedISF = multipliers.isfFactor.coerceIn(ISF_MIN_FACTOR, ISF_MAX_FACTOR)
         val cappedBasal = multipliers.basalFactor.coerceIn(BASAL_MIN_FACTOR, BASAL_MAX_FACTOR)
@@ -303,15 +303,12 @@ class AIMIInsulinDecisionAdapterMTR @Inject constructor(
             )
         }
         
-        return PhysioMultipliersMTR(
+        return multipliers.copy(
             isfFactor = cappedISF,
             basalFactor = cappedBasal,
             smbFactor = cappedSMB,
             reactivityFactor = cappedReactivity,
-            confidence = multipliers.confidence,
-            appliedCaps = if (wasCapped) "${multipliers.appliedCaps} + CAPPED" else multipliers.appliedCaps,
-            source = multipliers.source,
-            detailedReason = multipliers.detailedReason
+            appliedCaps = if (wasCapped) "${multipliers.appliedCaps} + CAPPED" else multipliers.appliedCaps
         )
     }
     

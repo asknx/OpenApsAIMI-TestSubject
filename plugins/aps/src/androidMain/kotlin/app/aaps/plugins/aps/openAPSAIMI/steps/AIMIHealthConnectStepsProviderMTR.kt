@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.request.ReadRecordsRequest
+import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import app.aaps.core.interfaces.logging.AAPSLogger
 import app.aaps.core.interfaces.logging.LTag
@@ -106,7 +106,8 @@ class AIMIHealthConnectStepsProviderMTR @Inject constructor(
             runBlocking {
                 withContext(Dispatchers.IO) {
                     try {
-                        client.permissionController.getGrantedPermissions().isNotEmpty()
+                        val readStepsPerm = HealthPermission.getReadPermission(StepsRecord::class)
+                        readStepsPerm in client.permissionController.getGrantedPermissions()
                     } catch (e: Exception) {
                         false
                     }
@@ -150,15 +151,14 @@ class AIMIHealthConnectStepsProviderMTR @Inject constructor(
         return runBlocking {
             withContext(Dispatchers.IO) {
                 try {
-                    val request = ReadRecordsRequest(
-                        recordType = StepsRecord::class,
-                        timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
+                    val response = client.aggregate(
+                        AggregateRequest(
+                            metrics = setOf(StepsRecord.COUNT_TOTAL),
+                            timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
+                        )
                     )
-                    
-                    val response = client.readRecords(request)
-                    val totalSteps = response.records.sumOf { it.count.toInt() }
-                    
-                    aapsLogger.debug(LTag.APS, "[$SOURCE_NAME] Found ${response.records.size} records, total $totalSteps steps")
+                    val totalSteps = (response[StepsRecord.COUNT_TOTAL] ?: 0L).toInt()
+                    aapsLogger.debug(LTag.APS, "[$SOURCE_NAME] Aggregated $totalSteps steps for {$windowMinutes}min")
                     totalSteps
                 } catch (e: Exception) {
                     aapsLogger.error(LTag.APS, "[$SOURCE_NAME] Error reading steps from Health Connect", e)

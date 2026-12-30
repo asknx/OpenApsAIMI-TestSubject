@@ -5,35 +5,21 @@ import app.aaps.core.interfaces.logging.LTag
 import app.aaps.core.interfaces.sharedPreferences.SP
 import app.aaps.plugins.aps.openAPSAIMI.advisor.AiCoachingService
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextIntent.*
-import org.json.JSONArray
-import org.json.JSONObject
+import app.aaps.plugins.aps.openAPSAIMI.llm.AimiLlmConfigResolver
+import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
-import dev.zacsweers.metro.AppScope
-import kotlin.time.Duration.Companion.hours
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * LLM Client pour parsing intelligent du contexte utilisateur.
- * 
- * **Design** :
- * - Réutilise l'infrastructure AiCoachingService existante (OpenAI/Gemini/DeepSeek/Claude)
- * - Prompt expert structuré pour garantir sortie JSON exploitable
- * - Fallback offline si timeout/erreur/pas de réseau
- * - Jamais de crash, toujours une réponse (même vide)
- * 
- * **Sécurité** :
- * - LLM ne décide JAMAIS de dose
- * - Produit uniquement des Intent structurés
- * - Timeout strict (3 secondes max)
- * - Validation stricte du JSON de sortie
- * 
- * **Usage** :
- * ```kotlin
- * val llmClient = ContextLLMClient(...)
- * val intents = llmClient.parse("heavy cardio 1 hour")
- * // Returns: [Activity(intensity=HIGH, duration=60min, type=CARDIO)]
- * ```
+ * LLM Client for intelligent parsing of user context prompts.
+ *
+ * - Reuses shared [AimiLlmConfigResolver] (all 9 AIMI 4.0 providers + per-provider models + CustomManual)
+ * - Strictly outputs structured [ContextIntent] values (never insulin doses)
+ * - Resilient JSON parser: handles markdown fences, `[...]` arrays and single `{...}` objects,
+ *   Russian/English/French prompts, missing fields (`opt*`), and clamps duration to 5..1440 min.
  */
 @SingleIn(AppScope::class)
 class ContextLLMClient @Inject constructor(
@@ -47,39 +33,31 @@ class ContextLLMClient @Inject constructor(
     var lastError: String? = null
 
     companion object {
-        private const val TIMEOUT_MS = 3000L // 3 secondes max
-        
-        /**
-         * Prompt expert structuré pour extraction de contexte.
-         * 
-         * Force le LLM à produire du JSON strict avec schema défini.
-         * Utilise few-shot learning pour améliorer précision.
-         */
+        internal const val MIN_DURATION_MIN = 5
+        internal const val MAX_DURATION_MIN = 1440 // 24 hours max safety clamp
+        internal const val DEFAULT_DURATION_MIN = 60
+
         private val SYSTEM_PROMPT = """
 You are **Diaby**, AIMI's Context Analyst and Physiological Detective.
 Your ONLY job is to extract structured context information regarding specific intents.
-
-**MISSION & IDENTITY**:
-- **Role**: Precise interpreter of user intent for diabetes management.
-- **Goal**: Convert natural language into structured data signals for the algorithm.
+Input may be in Russian, English, French, or any other language.
 
 **CRITICAL RULES**:
 1. NEVER suggest insulin doses, corrections, or medical advice
-2. ONLY extract context intents (activity, iIllness, meal risk, stress, etc.)
+2. ONLY extract context intents (activity, illness, meal risk, stress, alcohol, travel, cycle, custom)
 3. Output MUST be valid JSON following the exact schema below
 4. If uncertain, set confidence < 0.7
-5. Duration and intensity should be realistic
+5. Duration must be realistic (between 5 and 1440 minutes)
+6. Respond ONLY with JSON (array of intents), no markdown explanation
 
 **OUTPUT SCHEMA** (JSON array of intents):
-```json
 [
   {
     "type": "Activity" | "Illness" | "Stress" | "UnannouncedMealRisk" | "Alcohol" | "Travel" | "MenstrualCycle" | "Custom",
     "intensity": "LOW" | "MEDIUM" | "HIGH" | "EXTREME",
-    "durationMinutes": <number>,
+    "durationMinutes": <number 5..1440>,
     "confidence": <0.0-1.0>,
     "metadata": {
-      // Type-specific fields:
       // Activity: "activityType": "CARDIO"|"STRENGTH"|"YOGA"|"SPORT_INTENSE"|"WALKING"
       // Illness: "symptomType": "GENERAL"|"GASTRO"|"INFECTION"|"STRESS_CHRONIC"
       // Stress: "stressType": "EMOTIONAL"|"WORK"|"EXAM"
@@ -90,202 +68,254 @@ Your ONLY job is to extract structured context information regarding specific in
     }
   }
 ]
-```
 
 **EXAMPLES**:
-
 User: "heavy cardio session 1 hour"
-Output:
-```json
-[{
-  "type": "Activity",
-  "intensity": "HIGH",
-  "durationMinutes": 60,
-  "confidence": 0.95,
-  "metadata": { "activityType": "CARDIO" }
-}]
-```
+Output: [{"type":"Activity","intensity":"HIGH","durationMinutes":60,"confidence":0.95,"metadata":{"activityType":"CARDIO"}}]
 
-User: "sick with flu, feeling resistant"
-Output:
-```json
-[{
-  "type": "Illness",
-  "intensity": "MEDIUM",
-  "durationMinutes": 720,
-  "confidence": 0.90,
-  "metadata": { "symptomType": "GENERAL" }
-}]
-```
+User: "приболел, температура, плохо снижается сахар"
+Output: [{"type":"Illness","intensity":"MEDIUM","durationMinutes":720,"confidence":0.90,"metadata":{"symptomType":"INFECTION"}}]
 
-User: "going out for dinner, might eat more than usual"
-Output:
-```json
-[{
-  "type": "UnannouncedMealRisk",
-  "intensity": "MEDIUM",
-  "durationMinutes": 360,
-  "confidence": 0.85,
-  "metadata": {}
-}]
-```
-
-User: "stressful work deadline today"
-Output:
-```json
-[{
-  "type": "Stress",
-  "intensity": "MEDIUM",
-  "durationMinutes": 480,
-  "confidence": 0.90,
-  "metadata": { "stressType": "WORK" }
-}]
-```
+User: "силовая тренировка 50 минут"
+Output: [{"type":"Activity","intensity":"MEDIUM","durationMinutes":50,"confidence":0.92,"metadata":{"activityType":"STRENGTH"}}]
 
 User: "just had 2 beers"
-Output:
-```json
-[{
-  "type": "Alcohol",
-  "intensity": "MEDIUM",
-  "durationMinutes": 720,
-  "confidence": 0.95,
-  "metadata": { "units": 2.0 }
-}]
-```
+Output: [{"type":"Alcohol","intensity":"MEDIUM","durationMinutes":720,"confidence":0.95,"metadata":{"units":2.0}}]
 
-User: "light yoga 30 minutes"
-Output:
-```json
-[{
-  "type": "Activity",
-  "intensity": "LOW",
-  "durationMinutes": 30,
-  "confidence": 0.95,
-  "metadata": { "activityType": "YOGA" }
-}]
-```
-
-User: "football match intense 90 min"
-Output:
-```json
-[{
-  "type": "Activity",
-  "intensity": "HIGH",
-  "durationMinutes": 90,
-  "confidence": 0.95,
-  "metadata": { "activityType": "SPORT_INTENSE" }
-}]
-```
-
-**NOW PARSE THIS USER MESSAGE** (respond ONLY with JSON array, no explanation):
+**NOW PARSE THIS USER MESSAGE** (respond ONLY with JSON array):
         """.trimIndent()
+
+        internal fun toServiceProvider(provider: AimiLlmConfigResolver.Provider): AiCoachingService.Provider =
+            when (provider) {
+                AimiLlmConfigResolver.Provider.GEMINI -> AiCoachingService.Provider.GEMINI
+                AimiLlmConfigResolver.Provider.OPENAI -> AiCoachingService.Provider.OPENAI
+                AimiLlmConfigResolver.Provider.DEEPSEEK -> AiCoachingService.Provider.DEEPSEEK
+                AimiLlmConfigResolver.Provider.CLAUDE -> AiCoachingService.Provider.CLAUDE
+                AimiLlmConfigResolver.Provider.GLM -> AiCoachingService.Provider.GLM
+                AimiLlmConfigResolver.Provider.GROK -> AiCoachingService.Provider.GROK
+                AimiLlmConfigResolver.Provider.OPENROUTER -> AiCoachingService.Provider.OPENROUTER
+                AimiLlmConfigResolver.Provider.GROQ -> AiCoachingService.Provider.GROQ
+                AimiLlmConfigResolver.Provider.CUSTOM -> AiCoachingService.Provider.CUSTOM
+            }
+
+        /**
+         * Pure JSON parser exposed for unit testing.
+         * Accepts both `[...]` arrays and single `{...}` objects, with optional markdown fences.
+         */
+        internal fun parseIntentsFromJson(
+            rawResponse: String,
+            baseTimeMs: Long = System.currentTimeMillis()
+        ): List<ContextIntent> {
+            val cleaned = extractJsonPayload(rawResponse) ?: return emptyList()
+            val array = try {
+                when {
+                    cleaned.startsWith("[") -> JSONArray(cleaned)
+                    cleaned.startsWith("{") -> JSONArray().put(JSONObject(cleaned))
+                    else -> return emptyList()
+                }
+            } catch (_: Exception) {
+                return emptyList()
+            }
+
+            val result = mutableListOf<ContextIntent>()
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                parseSingleIntent(obj, baseTimeMs)?.let { result.add(it) }
+            }
+            return result
+        }
+
+        internal fun extractJsonPayload(rawText: String): String? {
+            var clean = rawText.trim()
+            if (clean.isEmpty()) return null
+
+            // Strip markdown code fences even if surrounded by prose
+            val fenceRegex = Regex("```(?:json)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE)
+            val fencedMatch = fenceRegex.find(clean)
+            if (fencedMatch != null) {
+                clean = fencedMatch.groupValues[1].trim()
+            }
+
+            val arrStart = clean.indexOf('[')
+            val arrEnd = clean.lastIndexOf(']')
+            val objStart = clean.indexOf('{')
+            val objEnd = clean.lastIndexOf('}')
+
+            // Pick whichever outer container starts first and has a valid closing brace/bracket
+            return when {
+                arrStart != -1 && arrEnd > arrStart && (objStart == -1 || arrStart < objStart) ->
+                    clean.substring(arrStart, arrEnd + 1)
+                objStart != -1 && objEnd > objStart ->
+                    clean.substring(objStart, objEnd + 1)
+                arrStart != -1 && arrEnd > arrStart ->
+                    clean.substring(arrStart, arrEnd + 1)
+                else -> null
+            }
+        }
+
+        private fun parseSingleIntent(json: JSONObject, baseTimeMs: Long): ContextIntent? {
+            val type = json.optString("type", "").trim()
+            if (type.isEmpty()) return null
+
+            val intensityStr = json.optString("intensity", "MEDIUM").trim().uppercase()
+            val rawDuration = json.optDouble("durationMinutes", DEFAULT_DURATION_MIN.toDouble())
+            val durationMin = if (rawDuration.isFinite()) {
+                rawDuration.toInt().coerceIn(MIN_DURATION_MIN, MAX_DURATION_MIN)
+            } else {
+                DEFAULT_DURATION_MIN
+            }
+            val rawConfidence = json.optDouble("confidence", 0.7)
+            val confidence = if (rawConfidence.isFinite()) {
+                rawConfidence.toFloat().coerceIn(0f, 1f)
+            } else {
+                0.7f
+            }
+            val durationMs = durationMin.minutes.inWholeMilliseconds
+
+            val intensity = when (intensityStr) {
+                "LOW" -> Intensity.LOW
+                "MEDIUM" -> Intensity.MEDIUM
+                "HIGH" -> Intensity.HIGH
+                "EXTREME" -> Intensity.EXTREME
+                else -> Intensity.MEDIUM
+            }
+
+            val metadata = json.optJSONObject("metadata") ?: JSONObject()
+
+            return when (type.lowercase()) {
+                "activity" -> {
+                    val activityType = when (metadata.optString("activityType", "CARDIO").trim().uppercase()) {
+                        "CARDIO" -> Activity.ActivityType.CARDIO
+                        "STRENGTH" -> Activity.ActivityType.STRENGTH
+                        "YOGA" -> Activity.ActivityType.YOGA
+                        "SPORT_INTENSE", "SPORT" -> Activity.ActivityType.SPORT_INTENSE
+                        "WALKING", "WALK" -> Activity.ActivityType.WALKING
+                        else -> Activity.ActivityType.CARDIO
+                    }
+                    Activity(baseTimeMs, durationMs, intensity, confidence, activityType)
+                }
+
+                "illness" -> {
+                    val symptomType = when (metadata.optString("symptomType", "GENERAL").trim().uppercase()) {
+                        "GENERAL" -> Illness.SymptomType.GENERAL
+                        "GASTRO" -> Illness.SymptomType.GASTRO
+                        "INFECTION" -> Illness.SymptomType.INFECTION
+                        "STRESS_CHRONIC" -> Illness.SymptomType.STRESS_CHRONIC
+                        else -> Illness.SymptomType.GENERAL
+                    }
+                    Illness(baseTimeMs, durationMs, intensity, confidence, symptomType)
+                }
+
+                "stress" -> {
+                    val stressType = when (metadata.optString("stressType", "EMOTIONAL").trim().uppercase()) {
+                        "EMOTIONAL" -> Stress.StressType.EMOTIONAL
+                        "WORK" -> Stress.StressType.WORK
+                        "EXAM" -> Stress.StressType.EXAM
+                        else -> Stress.StressType.EMOTIONAL
+                    }
+                    Stress(baseTimeMs, durationMs, intensity, confidence, stressType)
+                }
+
+                "unannouncedmealrisk", "unannouncedmeal", "mealrisk" -> {
+                    UnannouncedMealRisk(baseTimeMs, durationMs, intensity, confidence, durationMin.minutes)
+                }
+
+                "alcohol" -> {
+                    val rawUnits = metadata.optDouble("units", 0.0)
+                    val units = if (rawUnits.isFinite()) rawUnits.toFloat().coerceIn(0f, 30f) else 0f
+                    Alcohol(baseTimeMs, durationMs, intensity, confidence, units)
+                }
+
+                "travel" -> {
+                    val tz = metadata.optInt("timezoneShiftHours", 0).coerceIn(-12, 14)
+                    Travel(baseTimeMs, durationMs, intensity, confidence, tz)
+                }
+
+                "menstrualcycle", "cycle" -> {
+                    val phase = when (metadata.optString("phase", "FOLLICULAR").trim().uppercase()) {
+                        "FOLLICULAR" -> MenstrualCycle.CyclePhase.FOLLICULAR
+                        "OVULATION" -> MenstrualCycle.CyclePhase.OVULATION
+                        "LUTEAL" -> MenstrualCycle.CyclePhase.LUTEAL
+                        "MENSTRUATION" -> MenstrualCycle.CyclePhase.MENSTRUATION
+                        else -> MenstrualCycle.CyclePhase.FOLLICULAR
+                    }
+                    MenstrualCycle(baseTimeMs, durationMs, intensity, confidence, phase)
+                }
+
+                "custom" -> {
+                    val description = metadata.optString("description", "Custom context").trim().ifEmpty { "Custom context" }
+                    val suggestedStrategy = metadata.optString("suggestedStrategy", "").trim()
+                    Custom(baseTimeMs, durationMs, intensity, confidence, description, suggestedStrategy)
+                }
+
+                else -> null
+            }
+        }
     }
-    
-    /**
-     * Medical context for enriched LLM prompt.
-     * 
-     * Provides comprehensive diabetes state to help LLM better interpret user's situation.
-     */
+
     data class MedicalContext(
-        val currentBG: Double,              // mg/dL
-        val iob: Double,                    // U
-        val cob: Double,                    // g
-        val currentTBR: Double? = null,     // U/h (null if no TBR active)
-        val tbrDuration: Int? = null,       // minutes remaining
-        val bgTrend: List<Double> = emptyList(),  // Last 4-6 readings
-        val delta: Double? = null,          // mg/dL/5min
-        val shortAvgDelta: Double? = null,  // mg/dL/5min average
-        val trajectoryType: String? = null, // ORBIT, DIVERGENT, etc.
+        val currentBG: Double,
+        val iob: Double,
+        val cob: Double,
+        val currentTBR: Double? = null,
+        val tbrDuration: Int? = null,
+        val bgTrend: List<Double> = emptyList(),
+        val delta: Double? = null,
+        val shortAvgDelta: Double? = null,
+        val trajectoryType: String? = null,
         val trajectoryScore: Double? = null,
-        val dia: Double? = null,            // hours
-        val peakTime: Double? = null,       // minutes
-        val wcyclePhase: String? = null,    // FOLLICULAR, LUTEAL, etc. (if enabled)
-        val timeOfDay: String? = null       // "Morning", "Afternoon", "Evening", "Night"
+        val dia: Double? = null,
+        val peakTime: Double? = null,
+        val wcyclePhase: String? = null,
+        val timeOfDay: String? = null
     )
-    
-    /**
-     * Parse user text into structured ContextIntents using LLM with medical context.
-     * 
-     * @param userText User message (e.g., "heavy cardio 1h")
-     * @param medicalContext Current diabetes state (optional but recommended)
-     * @return List of parsed intents (empty if parsing fails)
-     */
+
     suspend fun parseWithLLM(userText: String, medicalContext: MedicalContext? = null): List<ContextIntent> {
         if (userText.isBlank()) return emptyList()
         lastError = null
-        
-        aapsLogger.debug(LTag.APS, "[ContextLLM] Parsing: '$userText'")
-        
+
+        val config = AimiLlmConfigResolver.resolve(sp)
+        if (!config.hasValidEndpoint()) {
+            val err = "Custom Endpoint URL is not configured in AIMI Advisor settings"
+            aapsLogger.error(LTag.APS, "[ContextLLM] $err")
+            lastError = err
+            return emptyList()
+        }
+        if (!config.isConfigured()) {
+            val err = "API key not configured for ${config.provider.id}"
+            aapsLogger.error(LTag.APS, "[ContextLLM] $err")
+            lastError = err
+            return emptyList()
+        }
+
         return try {
-            // Build enriched prompt with medical context
             val prompt = buildEnrichedPrompt(userText, medicalContext)
-            
-            // Get provider and API key from SHARED preferences (same as Advisor)
-            val providerStr = sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorProvider.key, "GEMINI").uppercase()
-            val provider = when {
-                providerStr.contains("OPENAI") || providerStr.contains("CHATGPT") -> AiCoachingService.Provider.OPENAI
-                providerStr.contains("DEEPSEEK") -> AiCoachingService.Provider.DEEPSEEK
-                providerStr.contains("CLAUDE") || providerStr.contains("ANTHROPIC") -> AiCoachingService.Provider.CLAUDE
-                providerStr.contains("GLM") || providerStr.contains("ZHIPU") -> AiCoachingService.Provider.GLM
-                providerStr.contains("GROK") || providerStr.contains("XAI") -> AiCoachingService.Provider.GROK
-                providerStr.contains("OPENROUTER") -> AiCoachingService.Provider.OPENROUTER
-                providerStr.contains("GROQ") -> AiCoachingService.Provider.GROQ
-                providerStr.contains("CUSTOM") -> AiCoachingService.Provider.CUSTOM
-                else -> AiCoachingService.Provider.GEMINI
-            }
-            
-            val apiKey = when (provider) {
-                AiCoachingService.Provider.OPENAI -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorOpenAIKey.key, "")
-                AiCoachingService.Provider.GEMINI -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorGeminiKey.key, "")
-                AiCoachingService.Provider.DEEPSEEK -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorDeepSeekKey.key, "")
-                AiCoachingService.Provider.CLAUDE -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorClaudeKey.key, "")
-                AiCoachingService.Provider.GLM -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorGlmKey.key, "")
-                AiCoachingService.Provider.GROK -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorGrokKey.key, "")
-                AiCoachingService.Provider.OPENROUTER -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorOpenRouterKey.key, "")
-                AiCoachingService.Provider.GROQ -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorGroqKey.key, "")
-                AiCoachingService.Provider.CUSTOM -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorCustomKey.key, "")
-            }
-            
-            val customUrl = if (provider == AiCoachingService.Provider.CUSTOM) {
-                sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorCustomUrl.key, "")
-            } else null
-            val customModel = sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorModel.key, "").ifBlank { null }
-            val token: String? = null
+            val serviceProvider = toServiceProvider(config.provider)
 
-            if (provider == AiCoachingService.Provider.CUSTOM) {
-                if (customUrl.isNullOrBlank() || (!customUrl.trim().startsWith("http://") && !customUrl.trim().startsWith("https://"))) {
-                    val err = "Кастомный Endpoint URL не задан в настройках AIMI"
-                    aapsLogger.error(LTag.APS, "[ContextLLM] $err")
-                    lastError = err
-                    return emptyList()
-                }
-            }
+            val llmResponse = aiCoachingService.fetchText(
+                context = context,
+                prompt = prompt,
+                apiKey = config.apiKey,
+                oauthToken = null,
+                useOAuth = false,
+                provider = serviceProvider,
+                customUrl = config.customUrl,
+                customModel = config.model
+            )
 
-            if (apiKey.isBlank() && provider != AiCoachingService.Provider.CUSTOM) {
-                val err = "API key not configured for $provider"
-                aapsLogger.error(LTag.APS, "[ContextLLM] $err")
-                lastError = err
-                return emptyList()
-            }
-            
-            // Call LLM service
-            val llmResponse = aiCoachingService.fetchText(context, prompt, apiKey, token, false, provider, customUrl, customModel)
-            
-            // Check for service errors
             if (llmResponse.startsWith("Erreur") || llmResponse.startsWith("[Provider:")) {
                 aapsLogger.error(LTag.APS, "[ContextLLM] Service error: $llmResponse")
                 lastError = llmResponse
-                throw Exception(llmResponse)
+                return emptyList()
             }
-            
-            // Parse JSON response
-            val parsed = parseJsonResponse(llmResponse, userText)
+
+            val parsed = parseIntentsFromJson(llmResponse)
             if (parsed.isEmpty()) {
-                lastError = "AI returned response without valid context intents: ${llmResponse.take(150)}"
+                lastError = "AI response contained no valid context intents: ${llmResponse.take(150)}"
+            } else {
+                aapsLogger.info(LTag.APS, "[ContextLLM] Parsed ${parsed.size} intent(s) via ${config.provider.id}/${config.model}")
             }
             parsed
-            
         } catch (e: Exception) {
             aapsLogger.error(LTag.APS, "[ContextLLM] LLM parsing failed: ${e.message}", e)
             if (lastError == null) {
@@ -294,311 +324,28 @@ Output:
             emptyList()
         }
     }
-    
-    /**
-     * Build enriched prompt with medical context.
-     */
+
     private fun buildEnrichedPrompt(userText: String, medicalContext: MedicalContext?): String {
         val contextSection = if (medicalContext != null) {
             buildString {
                 appendLine()
-                appendLine("═══════════════════════════════════════════════════════════════")
-                appendLine("CURRENT MEDICAL CONTEXT (use this to better interpret situation):")
-                appendLine("═══════════════════════════════════════════════════════════════")
-                appendLine()
-                appendLine("🩸 GLUCOSE:")
-                appendLine("  • Current BG: ${medicalContext.currentBG.toInt()} mg/dL")
-                if (medicalContext.delta != null) {
-                    val arrow = when {
-                        medicalContext.delta > 3 -> "↗↗"
-                        medicalContext.delta > 1 -> "↗"
-                        medicalContext.delta < -3 -> "↘↘"
-                        medicalContext.delta < -1 -> "↘"
-                        else -> "→"
-                    }
-                    appendLine("  • Delta: ${medicalContext.delta.format(1)} mg/dL/5min $arrow")
-                }
-                if (medicalContext.shortAvgDelta != null) {
-                    appendLine("  • Avg Delta: ${medicalContext.shortAvgDelta.format(1)} mg/dL/5min")
-                }
+                appendLine("CURRENT MEDICAL CONTEXT:")
+                appendLine("- BG: ${medicalContext.currentBG.toInt()} mg/dL")
+                medicalContext.delta?.let { appendLine("- Delta: ${"%.1f".format(it)} mg/dL/5min") }
+                medicalContext.shortAvgDelta?.let { appendLine("- Avg Delta: ${"%.1f".format(it)} mg/dL/5min") }
                 if (medicalContext.bgTrend.isNotEmpty()) {
-                    val trendStr = medicalContext.bgTrend.takeLast(4).joinToString(" → ") { it.toInt().toString() }
-                    appendLine("  • Recent trend: $trendStr mg/dL")
+                    appendLine("- Recent trend: ${medicalContext.bgTrend.takeLast(4).joinToString(" → ") { it.toInt().toString() }} mg/dL")
                 }
-                
-                appendLine()
-                appendLine("💉 INSULIN:")
-                appendLine("  • IOB (on board): ${medicalContext.iob.format(1)}U")
-                if (medicalContext.currentTBR != null) {
-                    appendLine("  • Active TBR: ${medicalContext.currentTBR.format(2)}U/h")
-                    if (medicalContext.tbrDuration != null) {
-                        appendLine("    (${medicalContext.tbrDuration}min remaining)")
-                    }
-                }
-                if (medicalContext.dia != null) {
-                    appendLine("  • DIA: ${medicalContext.dia.format(1)}h")
-                }
-                if (medicalContext.peakTime != null) {
-                    appendLine("  • Peak time: ${medicalContext.peakTime.toInt()}min")
-                }
-                
-                appendLine()
-                appendLine("🍽️ CARBS:")
-                appendLine("  • COB (on board): ${medicalContext.cob.toInt()}g")
-                
-                if (medicalContext.trajectoryType != null) {
-                    appendLine()
-                    appendLine("🌀 TRAJECTORY:")
-                    appendLine("  • Type: ${medicalContext.trajectoryType}")
-                    if (medicalContext.trajectoryScore != null) {
-                        appendLine("  • Score: ${medicalContext.trajectoryScore.format(2)}")
-                    }
-                }
-                
-                if (medicalContext.wcyclePhase != null) {
-                    appendLine()
-                    appendLine("🔄 HORMONAL CYCLE:")
-                    appendLine("  • Phase: ${medicalContext.wcyclePhase}")
-                    appendLine("    (may affect insulin sensitivity)")
-                }
-                
-                if (medicalContext.timeOfDay != null) {
-                    appendLine()
-                    appendLine("🕐 TIME:")
-                    appendLine("  • ${medicalContext.timeOfDay}")
-                }
-                
-                appendLine()
-                appendLine("═══════════════════════════════════════════════════════════════")
-                appendLine()
-                appendLine("**Use this context to:**")
-                appendLine("1. Distinguish illness (high BG + low IOB → resistance) from meals (high BG + COB)")
-                appendLine("2. Assess urgency based on BG level and trend")
-                appendLine("3. Infer activity timing (e.g., 'just finished' + dropping BG)")
-                appendLine("4. Detect patterns (e.g., luteal phase + rising BG → increased resistance)")
-                appendLine("5. Adjust intensity/duration based on current state")
+                appendLine("- IOB: ${"%.1f".format(medicalContext.iob)} U")
+                appendLine("- COB: ${medicalContext.cob.toInt()} g")
+                medicalContext.wcyclePhase?.let { appendLine("- Cycle phase: $it") }
+                medicalContext.timeOfDay?.let { appendLine("- Time of day: $it") }
                 appendLine()
             }
         } else {
             ""
         }
-        
+
         return "$SYSTEM_PROMPT$contextSection\nUSER MESSAGE: \"$userText\""
-    }
-    
-    private fun Double.format(decimals: Int): String {
-        return "%.${decimals}f".format(this)
-    }
-    
-    /**
-     * Parse JSON response from LLM into ContextIntents.
-     * 
-     * Validates schema and creates typed Intent objects.
-     */
-    private fun parseJsonResponse(jsonStr: String, originalText: String): List<ContextIntent> {
-        return try {
-            // Extract JSON array from response (LLM might add markdown)
-            val cleanJson = extractJsonArray(jsonStr)
-            val jsonArray = JSONArray(cleanJson)
-            
-            val intents = mutableListOf<ContextIntent>()
-            val now = System.currentTimeMillis()
-            
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
-                val intent = parseIntent(obj, now)
-                if (intent != null) {
-                    intents.add(intent)
-                    aapsLogger.debug(LTag.APS, "[ContextLLM] Parsed: $intent")
-                }
-            }
-            
-            aapsLogger.info(LTag.APS, "[ContextLLM] Successfully parsed ${intents.size} intents from LLM")
-            intents
-            
-        } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextLLM] JSON parsing failed: ${e.message}")
-            aapsLogger.debug(LTag.APS, "[ContextLLM] Raw response: $jsonStr")
-            emptyList()
-        }
-    }
-    
-    /**
-     * Parse single intent object from JSON.
-     */
-    private fun parseIntent(json: JSONObject, baseTimeMs: Long): ContextIntent? {
-        return try {
-            val type = json.getString("type")
-            val intensityStr = json.getString("intensity")
-            val durationMin = json.getInt("durationMinutes")
-            val confidence = json.getDouble("confidence").toFloat().coerceIn(0f, 1f)
-            val durationMs = durationMin.minutes.inWholeMilliseconds
-            
-            val intensity = when (intensityStr) {
-                "LOW" -> Intensity.LOW
-                "MEDIUM" -> Intensity.MEDIUM
-                "HIGH" -> Intensity.HIGH
-                "EXTREME" -> Intensity.EXTREME
-                else -> Intensity.MEDIUM
-            }
-            
-            val metadata = json.optJSONObject("metadata") ?: JSONObject()
-            
-            when (type) {
-                "Activity" -> {
-                    val activityTypeStr = metadata.optString("activityType", "CARDIO")
-                    val activityType = when (activityTypeStr) {
-                        "CARDIO" -> Activity.ActivityType.CARDIO
-                        "STRENGTH" -> Activity.ActivityType.STRENGTH
-                        "YOGA" -> Activity.ActivityType.YOGA
-                        "SPORT_INTENSE" -> Activity.ActivityType.SPORT_INTENSE
-                        "WALKING" -> Activity.ActivityType.WALKING
-                        else -> Activity.ActivityType.CARDIO
-                    }
-                    Activity(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        activityType = activityType
-                    )
-                }
-                
-                "Illness" -> {
-                    val symptomTypeStr = metadata.optString("symptomType", "GENERAL")
-                    val symptomType = when (symptomTypeStr) {
-                        "GENERAL" -> Illness.SymptomType.GENERAL
-                        "GASTRO" -> Illness.SymptomType.GASTRO
-                        "INFECTION" -> Illness.SymptomType.INFECTION
-                        "STRESS_CHRONIC" -> Illness.SymptomType.STRESS_CHRONIC
-                        else -> Illness.SymptomType.GENERAL
-                    }
-                    Illness(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        symptomType = symptomType
-                    )
-                }
-                
-                "Stress" -> {
-                    val stressTypeStr = metadata.optString("stressType", "EMOTIONAL")
-                    val stressType = when (stressTypeStr) {
-                        "EMOTIONAL" -> Stress.StressType.EMOTIONAL
-                        "WORK" -> Stress.StressType.WORK
-                        "EXAM" -> Stress.StressType.EXAM
-                        else -> Stress.StressType.EMOTIONAL
-                    }
-                    Stress(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        stressType = stressType
-                    )
-                }
-                
-                "UnannouncedMealRisk" -> {
-                    UnannouncedMealRisk(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        riskWindow = durationMin.minutes
-                    )
-                }
-                
-                "Alcohol" -> {
-                    val units = metadata.optDouble("units", 0.0).toFloat()
-                    Alcohol(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        units = units
-                    )
-                }
-                
-                "Travel" -> {
-                    val timezoneShift = metadata.optInt("timezoneShiftHours", 0)
-                    Travel(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        timezoneShiftHours = timezoneShift
-                    )
-                }
-                
-                "MenstrualCycle" -> {
-                    val phaseStr = metadata.optString("phase", "FOLLICULAR")
-                    val phase = when (phaseStr) {
-                        "FOLLICULAR" -> MenstrualCycle.CyclePhase.FOLLICULAR
-                        "OVULATION" -> MenstrualCycle.CyclePhase.OVULATION
-                        "LUTEAL" -> MenstrualCycle.CyclePhase.LUTEAL
-                        "MENSTRUATION" -> MenstrualCycle.CyclePhase.MENSTRUATION
-                        else -> MenstrualCycle.CyclePhase.FOLLICULAR
-                    }
-                    MenstrualCycle(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        phase = phase
-                    )
-                }
-                
-                "Custom" -> {
-                    val description = metadata.optString("description", "Unknown context")
-                    val suggestedStrategy = metadata.optString("suggestedStrategy", "")
-                    Custom(
-                        startTimeMs = baseTimeMs,
-                        durationMs = durationMs,
-                        intensity = intensity,
-                        confidence = confidence,
-                        description = description,
-                        suggestedStrategy = suggestedStrategy
-                    )
-                }
-                
-                else -> {
-                    aapsLogger.warn(LTag.APS, "[ContextLLM] Unknown intent type: $type")
-                    null
-                }
-            }
-            
-        } catch (e: Exception) {
-            aapsLogger.error(LTag.APS, "[ContextLLM] Failed to parse intent: ${e.message}")
-            null
-        }
-    }
-    
-    /**
-     * Extract JSON array from LLM response.
-     * 
-     * LLMs souvent wrap JSON dans markdown code blocks.
-     */
-    private fun extractJsonArray(text: String): String {
-        // Remove markdown code blocks if present
-        var clean = text.trim()
-        
-        // Remove ```json ... ``` or ``` ... ```
-        if (clean.startsWith("```")) {
-            clean = clean.removePrefix("```json")
-                        .removePrefix("```")
-                        .removeSuffix("```")
-                        .trim()
-        }
-        
-        // Find first [ and last ]
-        val start = clean.indexOf('[')
-        val end = clean.lastIndexOf(']')
-        
-        if (start != -1 && end != -1 && end > start) {
-            return clean.substring(start, end + 1)
-        }
-        
-        return clean
     }
 }

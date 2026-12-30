@@ -30,84 +30,99 @@ class ContextParser @Inject constructor(
 ) {
     
     companion object {
-        // Activity patterns
+        // Activity patterns (EN / FR / RU)
         private val CARDIO_PATTERNS = listOf(
             Regex("\\b(cardio|running|run|jogging|cycling|bike|swimming|swim|rowing|elliptical)\\b", RegexOption.IGNORE_CASE),
-            Regex("\\b(course|vélo|natation|nage|footing|courir|rameur|elliptique|sport|training|séance|entrainement)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(course|vélo|natation|nage|footing|courir|rameur|elliptique|sport|training|séance|entrainement)\\b", RegexOption.IGNORE_CASE),
+            Regex("(кардио|бег|пробежк|велосипед|велик|плавани|бассейн|тренировк|эллипс|гребл)", RegexOption.IGNORE_CASE)
         )
         
         private val STRENGTH_PATTERNS = listOf(
             Regex("\\b(strength|weight|lifting|gym|musculation|muscu)\\b", RegexOption.IGNORE_CASE),
-            Regex("\\b(poids|haltères|force)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(poids|haltères|force)\\b", RegexOption.IGNORE_CASE),
+            Regex("(силов|зал|качалк|штанга|гантел|фитнес|упражнени)", RegexOption.IGNORE_CASE)
         )
         
         private val YOGA_PATTERNS = listOf(
-            Regex("\\b(yoga|stretching|pilates)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(yoga|stretching|pilates)\\b", RegexOption.IGNORE_CASE),
+            Regex("(йог|растяжк|пилатес|стретчинг)", RegexOption.IGNORE_CASE)
         )
         
         private val SPORT_PATTERNS = listOf(
             Regex("\\b(football|soccer|tennis|basketball|sport)\\b", RegexOption.IGNORE_CASE),
-            Regex("\\b(foot|basket|match)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(foot|basket|match)\\b", RegexOption.IGNORE_CASE),
+            Regex("(спорт|футбол|теннис|баскетбол|волейбол|хоккей|матч)", RegexOption.IGNORE_CASE)
         )
         
         private val WALKING_PATTERNS = listOf(
-            Regex("\\b(walking|walk|marche|marcher|marchais|balade|promenade)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(walking|walk|marche|marcher|marchais|balade|promenade)\\b", RegexOption.IGNORE_CASE),
+            Regex("(прогулк|ходьб|гуляю|гулять|пешком|погуля)", RegexOption.IGNORE_CASE)
         )
         
-        // Illness patterns
+        // Illness patterns (EN / FR / RU)
         private val ILLNESS_PATTERNS = listOf(
             Regex("\\b(sick|ill|fever|flu|cold|infection|malade|fièvre|grippe|rhume|pain|virus|covid)\\b", RegexOption.IGNORE_CASE),
-            Regex("\\b(resistant|résistant|douleur|virus|covid)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(resistant|résistant|douleur|virus|covid)\\b", RegexOption.IGNORE_CASE),
+            Regex("(болею|болен|болезн|температур|жар|грипп|простуд|орви|ковид|инфекц|воспален|резистентн)", RegexOption.IGNORE_CASE)
         )
         
         private val GASTRO_PATTERNS = listOf(
-            Regex("\\b(gastro|stomach|nausea|vomit|diarrhea|estomac|nausée|diarrhée)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(gastro|stomach|nausea|vomit|diarrhea|estomac|nausée|diarrhée)\\b", RegexOption.IGNORE_CASE),
+            Regex("(тошнит|тошнот|рвот|диаре|понос|желудок|отравлен|гастрит)", RegexOption.IGNORE_CASE)
         )
         
-        // Stress patterns
+        // Stress patterns (EN / FR / RU)
         private val STRESS_PATTERNS = listOf(
-            Regex("\\b(stress|anxious|anxiety|worried|nerveux|anxiété)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(stress|anxious|anxiety|worried|nerveux|anxiété)\\b", RegexOption.IGNORE_CASE),
+            Regex("(стресс|тревог|нервнича|пережива|адреналин|паник)", RegexOption.IGNORE_CASE)
         )
         
         private val WORK_PATTERNS = listOf(
-            Regex("\\b(work|deadline|meeting|travail|réunion|boulot)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(work|deadline|meeting|travail|réunion|boulot)\\b", RegexOption.IGNORE_CASE),
+            Regex("(работ|дедлайн|совещан|аврал)", RegexOption.IGNORE_CASE)
         )
         
         private val EXAM_PATTERNS = listOf(
-            Regex("\\b(exam|test|examen)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(exam|test|examen)\\b", RegexOption.IGNORE_CASE),
+            Regex("(экзамен|зачет|зачёт|контрольн|тест)", RegexOption.IGNORE_CASE)
         )
         
-        // Meal patterns
+        // Meal patterns (EN / FR / RU)
         private val MEAL_PATTERNS = listOf(
             Regex("\\b(eating|meal|dinner|lunch|restaurant|repas|manger|dîner|déjeuner)\\b", RegexOption.IGNORE_CASE),
-            Regex("\\b(unannounced|non annoncé|surprise)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(unannounced|non annoncé|surprise)\\b", RegexOption.IGNORE_CASE),
+            Regex("(еда|поел|куша|перекус|ресторан|банкет|застоль|пицц|жирн|неучтен|неучтён)", RegexOption.IGNORE_CASE)
         )
         
-        // Alcohol patterns
+        // Alcohol patterns (EN / FR / RU)
         private val ALCOHOL_PATTERNS = listOf(
-            Regex("\\b(alcohol|drink|beer|wine|alcool|bière|vin)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(alcohol|drink|beer|wine|alcool|bière|vin)\\b", RegexOption.IGNORE_CASE),
+            Regex("(алкогол|выпил|пиво|пива|вино|вина|водк|коньяк|виски|коктейл|шампанск)", RegexOption.IGNORE_CASE)
         )
         
-        // Travel patterns
+        // Travel patterns (EN / FR / RU)
         private val TRAVEL_PATTERNS = listOf(
-            Regex("\\b(travel|flight|trip|voyage|vol|avion)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(travel|flight|trip|voyage|vol|avion)\\b", RegexOption.IGNORE_CASE),
+            Regex("(поездк|путешеств|перелет|перелёт|самолет|самолёт|аэропорт|дорог)", RegexOption.IGNORE_CASE)
         )
         
-        // Duration patterns
-        private val DURATION_HOUR_PATTERN = Regex("(\\d+)\\s*(?:h|hour|hours|heure|heures)", RegexOption.IGNORE_CASE)
-        private val DURATION_MIN_PATTERN = Regex("(\\d+)\\s*(?:m|min|minute|minutes?)", RegexOption.IGNORE_CASE)
+        // Duration patterns (EN / FR / RU)
+        private val DURATION_HOUR_PATTERN = Regex("(\\d+)\\s*(?:h|hour|hours|heure|heures|ч|час|часа|часов)", RegexOption.IGNORE_CASE)
+        private val DURATION_MIN_PATTERN = Regex("(\\d+)\\s*(?:m|min|minute|minutes?|мин|минут|минуты|минуту)", RegexOption.IGNORE_CASE)
         
-        // Intensity patterns
+        // Intensity patterns (EN / FR / RU)
         private val INTENSITY_HIGH_PATTERNS = listOf(
-            Regex("\\b(heavy|intense|hard|high|forte?|intense)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(heavy|intense|hard|high|forte?|intense)\\b", RegexOption.IGNORE_CASE),
+            Regex("(интенсивн|сильн|тяжел|тяжёл|высок|мощн|экстрем)", RegexOption.IGNORE_CASE)
         )
         
         private val INTENSITY_LOW_PATTERNS = listOf(
-            Regex("\\b(light|easy|low|légère?|facile|doux)\\b", RegexOption.IGNORE_CASE)
+            Regex("\\b(light|easy|low|légère?|facile|doux)\\b", RegexOption.IGNORE_CASE),
+            Regex("(легк|лёгк|слаб|низк|спокойн|медленн|небольш)", RegexOption.IGNORE_CASE)
         )
         
-        // Alcohol units pattern
-        private val ALCOHOL_UNITS_PATTERN = Regex("(\\d+)\\s*(?:beer|beers|glass|glasses|verre|verres|bière|bières)", RegexOption.IGNORE_CASE)
+        // Alcohol units pattern (EN / FR / RU)
+        private val ALCOHOL_UNITS_PATTERN = Regex("(\\d+)\\s*(?:beer|beers|glass|glasses|verre|verres|bière|bières|бокал|бокала|бокалов|пива|рюмк|рюмок|порц)", RegexOption.IGNORE_CASE)
     }
     
     /**
@@ -400,15 +415,15 @@ data class ContextPreset(
     companion object {
         val ALL_PRESETS = listOf(
             ContextPreset(PresetType.CARDIO, "Cardio", "🏃", 60.minutes, Intensity.HIGH),
-            ContextPreset(PresetType.STRENGTH, "Musculation", "💪", 60.minutes, Intensity.MEDIUM),
+            ContextPreset(PresetType.STRENGTH, "Strength", "💪", 60.minutes, Intensity.MEDIUM),
             ContextPreset(PresetType.YOGA, "Yoga", "🧘", 45.minutes, Intensity.LOW),
             ContextPreset(PresetType.SPORT, "Sport", "⚽", 90.minutes, Intensity.HIGH),
-            ContextPreset(PresetType.WALKING, "Marche", "🚶", 30.minutes, Intensity.LOW),
-            ContextPreset(PresetType.SICK, "Malade", "🤒", 12.hours, Intensity.MEDIUM),
+            ContextPreset(PresetType.WALKING, "Walking", "🚶", 30.minutes, Intensity.LOW),
+            ContextPreset(PresetType.SICK, "Illness", "🤒", 12.hours, Intensity.MEDIUM),
             ContextPreset(PresetType.STRESS, "Stress", "😰", 8.hours, Intensity.MEDIUM),
-            ContextPreset(PresetType.MEAL_RISK, "Repas non annoncé", "🍕", 6.hours, Intensity.MEDIUM),
-            ContextPreset(PresetType.ALCOHOL, "Alcool", "🍷", 12.hours, Intensity.MEDIUM),
-            ContextPreset(PresetType.TRAVEL, "Voyage", "✈️", 24.hours, Intensity.MEDIUM)
+            ContextPreset(PresetType.MEAL_RISK, "Unannounced meal", "🍕", 6.hours, Intensity.MEDIUM),
+            ContextPreset(PresetType.ALCOHOL, "Alcohol", "🍷", 12.hours, Intensity.MEDIUM),
+            ContextPreset(PresetType.TRAVEL, "Travel", "✈️", 24.hours, Intensity.MEDIUM)
         )
     }
 }

@@ -458,6 +458,9 @@ enum class DoubleKey(
     OApsAIMIT3cAggressiveness("key_aimi_t3c_aggressiveness", 1.0, 0.5, 3.0, title = TextRef.Literal("T3c: Агрессивность")),
     OApsAIMIAdaptiveBasalMaxScaling("key_aimi_adaptive_basal_max_scaling", 1.0, 0.5, 2.0, title = TextRef.Literal("Адаптивный базал: Макс. масштабирование")),
 
+    // --- Context Module ---
+    AimiContextActivityTargetMgDl("aimi_context_activity_target_mgdl", 150.0, 100.0, 220.0, title = TextRef.Literal("Контекст: Целевая ГК при активности (мг/дл)")),
+
     ;
 
 }

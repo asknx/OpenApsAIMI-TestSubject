@@ -13,7 +13,10 @@ import app.aaps.core.data.ue.Action
 import app.aaps.core.data.ue.Sources
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import app.aaps.plugins.aps.openAPSAIMI.llm.AimiLlmConfigResolver
 import dev.zacsweers.metro.Inject
 import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.AppScope
@@ -63,11 +66,14 @@ class ContextManager @Inject constructor(
     // Auto-increment ID
     private var nextId = 1
 
+    // Managed scope instead of unmanaged CoroutineScope(Dispatchers.IO)
+    private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun getLastLLMError(): String? = contextLLMClient.lastError
-    
+
     init {
         loadFromStorage()
-        CoroutineScope(Dispatchers.IO).launch {
+        managerScope.launch {
             persistenceLayer.observeChanges(TE::class).collect { events ->
                 for (event in events) {
                     val note = event.note ?: continue
@@ -101,7 +107,11 @@ class ContextManager @Inject constructor(
      * @param forceLLM Force LLM even if disabled (for testing)
      * @return List of added intent IDs
      */
-    suspend fun addIntent(userText: String, forceLLM: Boolean = false): List<String> {
+    suspend fun addIntent(
+        userText: String,
+        forceLLM: Boolean = false,
+        medicalContext: ContextLLMClient.MedicalContext? = null
+    ): List<String> {
         if (userText.isBlank()) {
             aapsLogger.warn(LTag.APS, "[ContextManager] Empty text, ignoring")
             return emptyList()
@@ -113,7 +123,7 @@ class ContextManager @Inject constructor(
         val intents = if (shouldUseLLM() || forceLLM) {
             try {
                 aapsLogger.debug(LTag.APS, "[ContextManager] Trying LLM parsing...")
-                val llmIntents = contextLLMClient.parseWithLLM(userText)
+                val llmIntents = contextLLMClient.parseWithLLM(userText, medicalContext)
                 
                 if (llmIntents.isNotEmpty()) {
                     aapsLogger.info(LTag.APS, "[ContextManager] LLM parsed ${llmIntents.size} intent(s)")
@@ -205,6 +215,8 @@ class ContextManager @Inject constructor(
         
         aapsLogger.debug(LTag.APS, "[ContextManager] Stored preset $id: $intent")
         
+        syncContextToNS(id, intent)
+
         // Cleanup expired and SAVE
         cleanupExpired(System.currentTimeMillis())
         saveToStorage()
@@ -226,7 +238,7 @@ class ContextManager @Inject constructor(
             saveToStorage()
             
             // Invalidate sync record in local DB and Nightscout
-            CoroutineScope(Dispatchers.IO).launch {
+            managerScope.launch {
                 try {
                     persistenceLayer.invalidateTherapyEventsWithNote("AIMI_CONTEXT:$id", Action.TREATMENT, Sources.Aaps)
                     aapsLogger.debug(LTag.APS, "[ContextManager] Synced invalidation for $id")
@@ -368,19 +380,7 @@ class ContextManager @Inject constructor(
         if (!sp.getBoolean(app.aaps.core.keys.BooleanKey.OApsAIMIContextLLMEnabled.key, false)) {
             return false
         }
-        
-        // CHECK SHARED/ADVISOR KEYS instead of legacy Context Keys
-        val provider = sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorProvider.key, "GEMINI")
-
-        val apiKey = when (provider) {
-            "OPENAI" -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorOpenAIKey.key, "")
-            "GEMINI" -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorGeminiKey.key, "")
-            "DEEPSEEK" -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorDeepSeekKey.key, "")
-            "CLAUDE" -> sp.getString(app.aaps.core.keys.StringKey.AimiAdvisorClaudeKey.key, "")
-            else -> ""
-        }
-        
-        return apiKey.isNotBlank()
+        return AimiLlmConfigResolver.resolve(sp).isConfigured()
     }
     
     @Synchronized
@@ -565,7 +565,7 @@ class ContextManager @Inject constructor(
             
             aapsLogger.debug(LTag.APS, "[ContextManager] Syncing context $intentId to NS")
             
-            CoroutineScope(Dispatchers.IO).launch {
+            managerScope.launch {
                 try {
                     persistenceLayer.insertOrUpdateTherapyEvent(therapyEvent)
                     aapsLogger.info(LTag.APS, "[ContextManager] ✅ Context $intentId synced to NS")
@@ -579,17 +579,51 @@ class ContextManager @Inject constructor(
         }
     }
     
-    private fun serializeContextIntent(intent: ContextIntent): String {
-        return when (intent) {
-            is Activity -> """{"type":"Activity","act":"${intent.activityType}","int":"${intent.intensity}","dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is Stress -> """{"type":"Stress","stress":"${intent.stressType}","int":"${intent.intensity}","dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is Illness -> """{"type":"Illness","symptom":"${intent.symptomType}","int":"${intent.intensity}","dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is UnannouncedMealRisk -> """{"type":"UnannouncedMeal","dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is Alcohol -> """{"type":"Alcohol","units":${intent.units},"dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is Travel -> """{"type":"Travel","tz":${intent.timezoneShiftHours},"dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is MenstrualCycle -> """{"type":"MenstrualCycle","phase":"${intent.phase}","int":"${intent.intensity}","dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
-            is Custom -> """{"type":"Custom","desc":"${intent.description}","strat":"${intent.suggestedStrategy}","int":"${intent.intensity}","dur":${intent.durationMs},"start":${intent.startTimeMs},"conf":${intent.confidence}}"""
+    internal fun serializeContextIntent(intent: ContextIntent): String {
+        val obj = JSONObject()
+        when (intent) {
+            is Activity -> {
+                obj.put("type", "Activity")
+                obj.put("act", intent.activityType.name)
+                obj.put("int", intent.intensity.name)
+            }
+            is Stress -> {
+                obj.put("type", "Stress")
+                obj.put("stress", intent.stressType.name)
+                obj.put("int", intent.intensity.name)
+            }
+            is Illness -> {
+                obj.put("type", "Illness")
+                obj.put("symptom", intent.symptomType.name)
+                obj.put("int", intent.intensity.name)
+            }
+            is UnannouncedMealRisk -> {
+                obj.put("type", "UnannouncedMeal")
+            }
+            is Alcohol -> {
+                obj.put("type", "Alcohol")
+                obj.put("units", intent.units.toDouble())
+            }
+            is Travel -> {
+                obj.put("type", "Travel")
+                obj.put("tz", intent.timezoneShiftHours)
+            }
+            is MenstrualCycle -> {
+                obj.put("type", "MenstrualCycle")
+                obj.put("phase", intent.phase.name)
+                obj.put("int", intent.intensity.name)
+            }
+            is Custom -> {
+                obj.put("type", "Custom")
+                obj.put("desc", intent.description)
+                obj.put("strat", intent.suggestedStrategy)
+                obj.put("int", intent.intensity.name)
+            }
         }
+        obj.put("dur", intent.durationMs)
+        obj.put("start", intent.startTimeMs)
+        obj.put("conf", intent.confidence.toDouble())
+        return obj.toString()
     }
     
     /**

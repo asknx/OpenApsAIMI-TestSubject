@@ -324,6 +324,12 @@ enum class BooleanKey(
     AimiPhysioHRVDataEnable("aimi_physio_hrv_enable", true, title = TextRef.Literal("Учет вариабельности пульса (HRV)")),
     AimiPhysioLLMAnalysisEnable("aimi_physio_llm_enable", false, title = TextRef.Literal("LLM анализ физиологии")),
     AimiPhysioDebugLogs("aimi_physio_debug_logs", false, title = TextRef.Literal("Отладочные логи Physio")),
+    AimiHealthConnectWriteBgEnable(
+        "aimi_health_connect_write_bg_enable",
+        false,
+        title = TextRef.Literal("Экспорт глюкозы в Health Connect"),
+        summary = TextRef.Literal("Записывать показания ГК в Health Connect. По умолчанию выключено, чтобы не конфликтовать с Glucy/JugglucoNG.")
+    ),
 
     // Endometriosis & Cycle Management (MTR)
     AimiEndometriosisEnable("aimi_endo_enable", false, title = TextRef.Literal("Учет эндометриоза AIMI")),

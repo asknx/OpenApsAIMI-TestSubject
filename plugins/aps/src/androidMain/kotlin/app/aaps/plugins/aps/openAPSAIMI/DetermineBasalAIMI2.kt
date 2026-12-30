@@ -4375,13 +4375,18 @@ class DetermineBasalaimiSMB2 @Inject constructor(
                         "AGGRESSIVE" -> app.aaps.plugins.aps.openAPSAIMI.context.ContextMode.AGGRESSIVE
                         else -> app.aaps.plugins.aps.openAPSAIMI.context.ContextMode.BALANCED
                     }
+                    val activityTargetMgDl = preferences.get(app.aaps.core.keys.DoubleKey.AimiContextActivityTargetMgDl)
                     val contextInfluence = contextInfluenceEngine.computeInfluence(
                         snapshot = contextSnapshot, currentBG = bg,
-                        iob = iob, cob = cob, mode = contextMode
+                        iob = iob, cob = cob, mode = contextMode,
+                        configuredActivityTargetMgDl = activityTargetMgDl
                     )
                     consoleLog.add("🎯 Active Contexts: ${contextSnapshot.intentCount}")
                     contextSnapshot.activeIntents.take(3).forEach { intent ->
                         consoleLog.add("  • ${intent::class.simpleName ?: "Unknown"}")
+                    }
+                    if (contextInfluence.informationalOnly) {
+                        consoleLog.add("  ℹ️ Informational only (no dose impact)")
                     }
                     if (kotlin.math.abs(contextInfluence.smbFactorClamp - 1.0f) > 0.05f) {
                         val origMaxSMB = maxSMB
@@ -4398,9 +4403,9 @@ class DetermineBasalaimiSMB2 @Inject constructor(
                         consoleLog.add("  ⚠️ Prefers TEMP BASAL over SMB (SMB Disabled)")
                         maxSMB = 0.0
                         maxSMBHB = 0.0
-                        if (contextSnapshot.hasActivity) {
-                            contextTargetOverride = 150.0
-                            consoleLog.add("  🎯 Sport Target Override -> 150 mg/dL")
+                        contextInfluence.targetOverrideMgDl?.let { target ->
+                            contextTargetOverride = target
+                            consoleLog.add("  🎯 Sport Target Override -> ${target.toInt()} mg/dL")
                         }
                     }
                     contextInfluence.reasoningSteps.take(3).forEach { reason ->
@@ -5680,10 +5685,9 @@ class DetermineBasalaimiSMB2 @Inject constructor(
             flatBGsDetected
         }
         
-        // 🏃 REAL-TIME ACTIVITY FETCH (every loop)
-        // Fetches immediate Steps & HR for display and micro-adjustments
-        val rtActivity = physioAdapter.getRealTimeActivity()
-        consoleLog.add("PHYSIO_RT Steps=${rtActivity.stepsToday} HR=${rtActivity.heartRate}bpm")
+        // 🏃 REAL-TIME ACTIVITY SNAPSHOT (non-blocking cached snapshot, avoids 10s HC I/O inside loop)
+        val cachedSnapshot = physioAdapter.getLatestSnapshot()
+        consoleLog.add("PHYSIO_RT Steps15m=${cachedSnapshot.stepsLast15m} HR=${cachedSnapshot.hrNow}bpm")
 
         // 🧹 STATE RESET (Critical Fix FCL 10.6):
         // maxSMB is a persistent class member. It MUST be reset to the user's preference at the start of every cycle.
@@ -8311,7 +8315,7 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         }
         
         try {
-             consoleError.add(physioAdapter.getDetailedLogString())
+             consoleLog.add(physioAdapter.getDetailedLogString())
         } catch (e: Exception) {
              consoleError.add("❌ Physio Log Error: ${e.message}")
         }
@@ -8355,11 +8359,10 @@ class DetermineBasalaimiSMB2 @Inject constructor(
         var maxSMB = this.maxSMB
         var maxSMBHB = this.maxSMBHB
         
+        // Physio multipliers are applied ONCE later (after dynamic ISF/maxSMB resets) to prevent double-multiplication.
         if (!physioMultipliers.isNeutral()) {
              variableSensitivity = earlySens * physioMultipliers.isfFactor
-             profile.max_daily_basal *= physioMultipliers.basalFactor
-             maxSMB = (maxSMB * physioMultipliers.smbFactor).coerceAtLeast(0.1)
-             consoleLog.add("🏥 PHYSIO APPLIED: MaxSMB=${"%.2f".format(maxSMB)} MaxBasal=${"%.2f".format(profile.max_daily_basal)}")
+             consoleLog.add("🏥 PHYSIO EARLY PREVIEW: ISF×${"%.3f".format(physioMultipliers.isfFactor)} Basal×${"%.3f".format(physioMultipliers.basalFactor)} SMB×${"%.3f".format(physioMultipliers.smbFactor)}")
         }
 
         val inflamResult = inflammationAdjuster.getAdjustments()

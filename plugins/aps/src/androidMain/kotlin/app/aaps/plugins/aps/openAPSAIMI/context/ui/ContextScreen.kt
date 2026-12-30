@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAlarm
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,11 +45,23 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import app.aaps.plugins.aps.R
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextIntent
 import app.aaps.plugins.aps.openAPSAIMI.context.ContextPreset
+import kotlin.math.roundToInt
+
+data class ContextImpactSummary(
+    val informationalOnly: Boolean,
+    val smbDeltaPercent: Int,
+    val extraIntervalMin: Int,
+    val preferBasal: Boolean,
+    val targetOverrideMgDl: Double?,
+    val modeName: String
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -63,15 +76,16 @@ fun ContextScreen(
     onSendClick: () -> Unit,
     onClearInputClick: () -> Unit,
     presets: List<ContextPreset>,
+    formatPresetName: (ContextPreset) -> String,
     onPresetClick: (ContextPreset) -> Unit,
     activeIntents: List<Pair<String, ContextIntent>>,
+    impactSummary: ContextImpactSummary?,
     onRemoveIntent: (String) -> Unit,
     onExtendIntent: (String) -> Unit,
     onClearAllClick: () -> Unit,
     onBackClick: () -> Unit,
     formatTimeRemaining: (ContextIntent) -> String,
     formatDisplayString: (ContextIntent) -> String,
-    // Dialog states
     showExtendDialog: Boolean,
     onSelectExtendMinutes: (Int) -> Unit,
     onDismissExtendDialog: () -> Unit,
@@ -84,10 +98,13 @@ fun ContextScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Context Module") },
+                title = { Text(stringResource(R.string.aimi_ctx_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBackClick) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.aimi_ctx_cancel)
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -104,7 +121,7 @@ fun ContextScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // --- Settings Card ---
+            // Settings Card
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -124,9 +141,10 @@ fun ContextScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Enable Context Module",
+                            text = stringResource(R.string.aimi_ctx_enable),
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
                         )
                         Switch(
                             checked = isContextEnabled,
@@ -140,9 +158,10 @@ fun ContextScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "AI LLM Context Parsing",
+                            text = stringResource(R.string.aimi_ctx_llm_enable),
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
                         )
                         Switch(
                             checked = isLLMEnabled,
@@ -152,7 +171,7 @@ fun ContextScreen(
                 }
             }
 
-            // --- Input Card ---
+            // Input Card
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -169,8 +188,8 @@ fun ContextScreen(
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = onInputTextChange,
-                        label = { Text("Tell AIMI what is happening...") },
-                        placeholder = { Text("e.g. 'Cardio 45 min', 'Feeling sick', 'High stress'") },
+                        label = { Text(stringResource(R.string.aimi_ctx_input_label)) },
+                        placeholder = { Text(stringResource(R.string.aimi_ctx_input_placeholder)) },
                         modifier = Modifier.fillMaxWidth(),
                         maxLines = 3,
                         shape = RoundedCornerShape(12.dp)
@@ -191,7 +210,7 @@ fun ContextScreen(
                         ) {
                             Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Clear")
+                            Text(stringResource(R.string.aimi_ctx_btn_clear))
                         }
 
                         Spacer(modifier = Modifier.width(8.dp))
@@ -203,16 +222,102 @@ fun ContextScreen(
                         ) {
                             Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Send")
+                            Text(stringResource(R.string.aimi_ctx_btn_send))
                         }
                     }
                 }
             }
 
-            // --- Quick Presets Section ---
+            // Current Loop Impact Summary Card
+            if (activeIntents.isNotEmpty() && impactSummary != null) {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.elevatedCardColors(
+                        containerColor = if (impactSummary.informationalOnly) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        }
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (impactSummary.informationalOnly) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                            Text(
+                                text = "${stringResource(R.string.aimi_ctx_impact_header)} (${impactSummary.modeName})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (impactSummary.informationalOnly) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                        }
+
+                        if (impactSummary.informationalOnly) {
+                            Text(
+                                text = stringResource(R.string.aimi_ctx_impact_info_only),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        } else {
+                            val textColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            Text(
+                                text = stringResource(R.string.aimi_ctx_impact_smb, impactSummary.smbDeltaPercent),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = textColor
+                            )
+                            if (impactSummary.extraIntervalMin > 0) {
+                                Text(
+                                    text = stringResource(R.string.aimi_ctx_impact_interval, impactSummary.extraIntervalMin),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = textColor
+                                )
+                            }
+                            if (impactSummary.preferBasal) {
+                                Text(
+                                    text = stringResource(R.string.aimi_ctx_impact_prefer_basal),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = textColor
+                                )
+                            }
+                            impactSummary.targetOverrideMgDl?.let { target ->
+                                Text(
+                                    text = stringResource(R.string.aimi_ctx_impact_target, target.roundToInt()),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = textColor
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Presets Section
             if (presets.isNotEmpty()) {
                 Text(
-                    text = "QUICK PRESETS",
+                    text = stringResource(R.string.aimi_ctx_presets_header),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -226,21 +331,21 @@ fun ContextScreen(
                     presets.forEach { preset ->
                         SuggestionChip(
                             onClick = { onPresetClick(preset) },
-                            label = { Text("${preset.icon} ${preset.displayName}") },
-                            shape = RoundedCornerShape(8.dp)
+                            label = { Text("${preset.icon} ${formatPresetName(preset)}") },
+                            shape = RoundedCornerShape(10.dp)
                         )
                     }
                 }
             }
 
-            // --- Active Contexts Header & List ---
+            // Active Contexts Header & List
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "ACTIVE CONTEXTS (${activeIntents.size})",
+                    text = stringResource(R.string.aimi_ctx_active_header, activeIntents.size),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -248,7 +353,10 @@ fun ContextScreen(
 
                 if (activeIntents.isNotEmpty()) {
                     TextButton(onClick = onClearAllClick) {
-                        Text("Clear All", color = MaterialTheme.colorScheme.error)
+                        Text(
+                            text = stringResource(R.string.aimi_ctx_clear_all),
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -262,7 +370,7 @@ fun ContextScreen(
                     )
                 ) {
                     Text(
-                        text = "Aucun contexte actif",
+                        text = stringResource(R.string.aimi_ctx_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -306,13 +414,16 @@ fun ContextScreen(
                             ) {
                                 Icon(Icons.Default.AddAlarm, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Extend", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = stringResource(R.string.aimi_ctx_extend),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
 
                             IconButton(onClick = { onRemoveIntent(id) }) {
                                 Icon(
                                     Icons.Default.Delete,
-                                    contentDescription = "Remove",
+                                    contentDescription = stringResource(R.string.aimi_ctx_remove),
                                     tint = MaterialTheme.colorScheme.error
                                 )
                             }
@@ -325,17 +436,16 @@ fun ContextScreen(
         }
     }
 
-    // --- Extend Duration Dialog ---
     if (showExtendDialog) {
         val options = listOf(
-            15 to "15 min",
-            30 to "30 min",
-            60 to "1 heure",
-            120 to "2 heures"
+            15 to stringResource(R.string.aimi_ctx_extend_15m),
+            30 to stringResource(R.string.aimi_ctx_extend_30m),
+            60 to stringResource(R.string.aimi_ctx_extend_1h),
+            120 to stringResource(R.string.aimi_ctx_extend_2h)
         )
         AlertDialog(
             onDismissRequest = onDismissExtendDialog,
-            title = { Text("Prolonger le contexte") },
+            title = { Text(stringResource(R.string.aimi_ctx_extend_title)) },
             text = {
                 Column {
                     options.forEach { (mins, label) ->
@@ -353,40 +463,38 @@ fun ContextScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = onDismissExtendDialog) {
-                    Text("Annuler")
+                    Text(stringResource(R.string.aimi_ctx_cancel))
                 }
             }
         )
     }
 
-    // --- Clear All Dialog ---
     if (showClearAllDialog) {
         AlertDialog(
             onDismissRequest = onDismissClearAllDialog,
-            title = { Text("Supprimer tous les contextes ?") },
-            text = { Text("Voulez-vous vraiment annuler tous les contextes actifs ?") },
+            title = { Text(stringResource(R.string.aimi_ctx_clear_all_title)) },
+            text = { Text(stringResource(R.string.aimi_ctx_clear_all_message)) },
             confirmButton = {
                 Button(onClick = onConfirmClearAll) {
-                    Text("Supprimer")
+                    Text(stringResource(R.string.aimi_ctx_delete))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = onDismissClearAllDialog) {
-                    Text("Annuler")
+                    Text(stringResource(R.string.aimi_ctx_cancel))
                 }
             }
         )
     }
 
-    // --- Parse Failure Dialog ---
     parseFailureMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = onDismissParseFailureDialog,
-            title = { Text("Analyse échouée") },
+            title = { Text(stringResource(R.string.aimi_ctx_parse_failed_title)) },
             text = { Text(msg) },
             confirmButton = {
                 Button(onClick = onDismissParseFailureDialog) {
-                    Text("OK")
+                    Text(stringResource(R.string.aimi_ctx_ok))
                 }
             }
         )

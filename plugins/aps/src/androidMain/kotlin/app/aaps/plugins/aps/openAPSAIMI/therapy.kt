@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import app.aaps.core.data.model.TE
 import app.aaps.core.interfaces.db.PersistenceLayer
 import kotlinx.coroutines.runBlocking
-import java.util.Calendar
 import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
@@ -27,12 +26,15 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
 
     private var cachedEvents: List<TE> = emptyList()
 
+    internal fun setCachedEventsForTest(events: List<TE>) {
+        cachedEvents = events
+    }
+
     @SuppressLint("CheckResult")
     fun updateStatesBasedOnTherapyEvents() {
         val now = System.currentTimeMillis()
         val fromTime = now - TimeUnit.DAYS.toMillis(1) // 24 hours lookback for most events
 
-        // 🚀 PERFORMANCE FIX: Fetch all therapy events in a SINGLE database query
         cachedEvents = try {
             runBlocking { persistenceLayer.getTherapyEventDataFromTime(fromTime, true) }
         } catch (ignored: Exception) {
@@ -44,7 +46,6 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
         stopTime = false
         deleteEventDate = null
 
-        // Process all events from memory to set flags
         cachedEvents.forEach { event ->
             val isActive = now <= (event.timestamp + event.duration)
 
@@ -60,14 +61,14 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
                     val isWalking = noteLower.contains("marche") || noteLower.contains("walk")
                     if (containsSport && !isWalking && isActive) sportTime = true
 
-                    if (noteLower.contains("snack") && isActive) snackTime = true
-                    if (noteLower.contains("lowcarb") && isActive) lowCarbTime = true
-                    if ((noteLower.contains("highcarb") || noteLower.contains("high carb")) && isActive) highCarbTime = true
-                    if (noteLower.contains("meal") && isActive) mealTime = true
-                    if ((noteLower.contains("bfast") || noteLower.contains("breakfast")) && isActive) bfastTime = true
-                    if (noteLower.contains("lunch") && isActive) lunchTime = true
-                    if (noteLower.contains("dinner") && isActive) dinnerTime = true
-                    if (noteLower.contains("fasting") && isActive) fastingTime = true
+                    if (matchesKeyword(note, "snack") && isActive) snackTime = true
+                    if (matchesKeyword(note, "lowcarb") && isActive) lowCarbTime = true
+                    if (matchesKeyword(note, "highcarb") && isActive) highCarbTime = true
+                    if (matchesKeyword(note, "meal") && isActive) mealTime = true
+                    if (matchesKeyword(note, "bfast") && isActive) bfastTime = true
+                    if (matchesKeyword(note, "lunch") && isActive) lunchTime = true
+                    if (matchesKeyword(note, "dinner") && isActive) dinnerTime = true
+                    if (matchesKeyword(note, "fasting") && isActive) fastingTime = true
 
                     if (noteLower.contains("delete")) {
                         if (isActive) deleteTime = true
@@ -76,14 +77,11 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
                     }
                 }
                 TE.Type.FINGER_STICK_BG_VALUE -> {
-                    // Finger stick calibration is considered active if it occurred in the last 15 mins
                     if (now - event.timestamp <= TimeUnit.MINUTES.toMillis(15) && isActive) {
                         calibrationTime = true
                     }
                 }
-                else -> {
-                    // Other event types not relevant for the flags set here
-                }
+                else -> Unit
             }
         }
 
@@ -105,7 +103,11 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
 
     private fun clearActiveEvent(noteKeyword: String) {
         runBlocking {
-            persistenceLayer.invalidateTherapyEventsWithNote(noteKeyword, app.aaps.core.data.ue.Action.TREATMENT, app.aaps.core.data.ue.Sources.Aaps)
+            persistenceLayer.invalidateTherapyEventsWithNote(
+                noteKeyword,
+                app.aaps.core.data.ue.Action.TREATMENT,
+                app.aaps.core.data.ue.Sources.Aaps
+            )
         }
     }
 
@@ -126,29 +128,48 @@ class Therapy(private val persistenceLayer: PersistenceLayer) {
     private fun extractDateFromDeleteEvent(note: String?): String? {
         val deletePattern = Pattern.compile("delete (\\d{2}/\\d{2}/\\d{4})", Pattern.CASE_INSENSITIVE)
         val matcher = deletePattern.matcher(note ?: "")
-        return if (matcher.find()) {
-            matcher.group(1) // DD/MM/YYYY
-        } else {
-            null
-        }
+        return if (matcher.find()) matcher.group(1) else null
     }
 
     /**
      * Returns the time elapsed since the last event matching the keyword in minutes.
-     * Reuses cached events to avoid DB queries.
+     * Supports space-insensitive matching and aliases ("highcarb" ↔ "high carb",
+     * "bfast" ↔ "breakfast", "lowcarb" ↔ "low carb").
+     * Reuses cached events (24h window) without artificial 60-minute truncation.
      */
-    fun getTimeElapsedSinceLastEvent(keyword: String): Long {
-        val now = System.currentTimeMillis()
+    fun getTimeElapsedSinceLastEvent(keyword: String, nowMs: Long = System.currentTimeMillis()): Long {
         val lastEvent = cachedEvents.asSequence()
             .filter { it.type == TE.Type.NOTE }
-            .filter { it.note?.contains(keyword, ignoreCase = true) == true }
+            .filter { it.timestamp <= nowMs }
+            .filter { matchesKeyword(it.note, keyword) }
             .maxByOrNull { it.timestamp }
 
         lastEvent?.let {
-            val elapsedMinutes = (now - it.timestamp) / 60000
-            // Original code only looked back 60 minutes in the database query
-            if (elapsedMinutes <= 60) return elapsedMinutes
+            val elapsedMinutes = (nowMs - it.timestamp) / 60_000L
+            if (elapsedMinutes >= 0) return elapsedMinutes
         }
-        return -1  // Return -1 if no event found within 60 minutes
+        return -1L
+    }
+
+    companion object {
+        private val WHITESPACE_AND_SEPARATORS = Regex("[\\s_-]+")
+
+        private val KEYWORD_ALIASES: Map<String, List<String>> = mapOf(
+            "highcarb" to listOf("highcarb"),
+            "lowcarb" to listOf("lowcarb"),
+            "bfast" to listOf("bfast", "breakfast"),
+            "breakfast" to listOf("breakfast", "bfast")
+        )
+
+        internal fun normalizeNoteToken(input: String): String =
+            input.lowercase().replace(WHITESPACE_AND_SEPARATORS, "")
+
+        internal fun matchesKeyword(note: String?, keyword: String): Boolean {
+            if (note.isNullOrBlank() || keyword.isBlank()) return false
+            val normalizedNote = normalizeNoteToken(note)
+            val normalizedKeyword = normalizeNoteToken(keyword)
+            val aliases = KEYWORD_ALIASES[normalizedKeyword] ?: listOf(normalizedKeyword)
+            return aliases.any { normalizedNote.contains(it) }
+        }
     }
 }

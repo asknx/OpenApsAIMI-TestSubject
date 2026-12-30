@@ -43,11 +43,11 @@ import dev.zacsweers.metro.AppScope
  * This is a COMPLEMENTARY source that writes to the same DB as Garmin/Wear OS.
  * 
  * Architecture:
- * - Runs every 5 minutes (configurable)
- * - Fetches steps from Health Connect for last 5 minutes
+ * - Scheduled every 4 hours via WorkManager (also supports manual OneTimeWork sync)
+ * - Fetches steps from Health Connect using aggregate() to prevent multi-source double-counting
  * - Calculates all window aggregates (5, 10, 15, 30, 60, 180 min)
- * - Inserts into StepsCount table via PersistenceLayer
- * - Only writes if Health Connect has newer data than DB
+ * - Inserts into StepsCount & HeartRate tables via PersistenceLayer
+ * - Updates lastSyncTimestamp only after DB writes complete
  * 
  * Priority:
  * - Health Connect is a FALLBACK source (lower priority than Garmin/Wear)
@@ -178,14 +178,13 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
         aapsLogger.debug(LTag.APS, "[$TAG] 🚀 Syncing data from Health Connect (${Instant.ofEpochMilli(syncStart)} to ${Instant.ofEpochMilli(now)})")
 
         try {
-            // 1. Sync Steps
-            syncSteps(client, now)
-            
-            // 2. Sync Heart Rate (wide window — see HR_LOOKBACK_MS)
-            syncHeartRate(client, now, now - HR_LOOKBACK_MS)
+            val stepsSynced = syncSteps(client, now)
+            val hrSynced = syncHeartRate(client, now, now - HR_LOOKBACK_MS)
 
-            lastSyncTimestamp = now
-            sp.putLong(PREF_KEY_LAST_SYNC, now)
+            if (stepsSynced || hrSynced) {
+                lastSyncTimestamp = now
+                sp.putLong(PREF_KEY_LAST_SYNC, now)
+            }
             
         } catch (e: Exception) {
             aapsLogger.error(LTag.APS, "[$TAG] Sync failed", e)
@@ -197,11 +196,9 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
         syncDataToDatabase()
     }
 
-    private fun syncSteps(client: HealthConnectClient, now: Long) {
-        // Fetch steps from Health Connect for multiple windows
+    private fun syncSteps(client: HealthConnectClient, now: Long): Boolean {
         val stepsData = fetchStepsFromHealthConnect(client, now)
 
-        // Insert into database irrespective of other sources
         if (stepsData.isValid) {
             val sc = SC(
                 timestamp = now,
@@ -212,46 +209,52 @@ class AIMIHealthConnectSyncServiceMTR @Inject constructor(
                 steps30min = stepsData.steps30min,
                 steps60min = stepsData.steps60min,
                 steps180min = stepsData.steps180min,
-                device = SOURCE_DEVICE // "HealthConnect"
+                device = SOURCE_DEVICE
             )
 
-            serviceScope.launch {
-                try {
+            return try {
+                runBlocking(Dispatchers.IO) {
                     persistenceLayer.insertOrUpdateStepsCount(sc)
-                    aapsLogger.info(
-                        LTag.APS,
-                        "[$TAG] ✅ Synced HC steps: 5min=${stepsData.steps5min}, 30min=${stepsData.steps30min}. Source=$SOURCE_DEVICE"
-                    )
-                } catch (error: Exception) {
-                    aapsLogger.error(LTag.APS, "[$TAG] ❌ Steps DB insert failed", error)
                 }
+                aapsLogger.info(
+                    LTag.APS,
+                    "[$TAG] ✅ Synced HC steps: 5min=${stepsData.steps5min}, 30min=${stepsData.steps30min}. Source=$SOURCE_DEVICE"
+                )
+                true
+            } catch (error: Exception) {
+                aapsLogger.error(LTag.APS, "[$TAG] ❌ Steps DB insert failed", error)
+                false
             }
         }
+        return false
     }
 
-    private fun syncHeartRate(client: HealthConnectClient, now: Long, startMs: Long) {
+    private fun syncHeartRate(client: HealthConnectClient, now: Long, startMs: Long): Boolean {
         val hrData = fetchHeartRateFromHealthConnect(client, startMs, now)
-        
+
         if (hrData != null) {
-             val hr = HR(
-                timestamp = hrData.timestamp, // use actual sample timestamp or now
+            val hr = HR(
+                timestamp = hrData.timestamp,
                 beatsPerMinute = hrData.bpm,
                 duration = SYNC_INTERVAL_MS,
                 device = SOURCE_DEVICE
             )
-            
-            serviceScope.launch {
-                try {
+
+            return try {
+                runBlocking(Dispatchers.IO) {
                     persistenceLayer.insertOrUpdateHeartRate(hr)
-                    aapsLogger.info(
-                        LTag.APS,
-                        "[$TAG] ✅ Synced HC Heart Rate: ${hr.beatsPerMinute} bpm. Source=$SOURCE_DEVICE"
-                    )
-                } catch (error: Exception) {
-                    aapsLogger.error(LTag.APS, "[$TAG] ❌ HR DB insert failed", error)
                 }
+                aapsLogger.info(
+                    LTag.APS,
+                    "[$TAG] ✅ Synced HC Heart Rate: ${hr.beatsPerMinute} bpm. Source=$SOURCE_DEVICE"
+                )
+                true
+            } catch (error: Exception) {
+                aapsLogger.error(LTag.APS, "[$TAG] ❌ HR DB insert failed", error)
+                false
             }
         }
+        return false
     }
 
     /**
