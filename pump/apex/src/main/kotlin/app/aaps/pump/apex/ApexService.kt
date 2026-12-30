@@ -356,6 +356,8 @@ class ApexService : MetroService(), ApexBluetoothCallback {
     override fun onDestroy() {
         aapsLogger.debug(LTag.PUMP, "Service destroyed")
         serviceScope.cancel()
+        manualDisconnect = true
+        wakeReconnectLoop()
         disconnect()
         super.onDestroy()
     }
@@ -1278,6 +1280,7 @@ class ApexService : MetroService(), ApexBluetoothCallback {
 
         lastDisconnect = SystemClock.uptimeMillis()
         manualDisconnect = !isReconnect
+        if (!isReconnect) wakeReconnectLoop()
         apexBluetooth.disconnect()
         if (isReconnect)
             apexBluetooth.connect()
@@ -1361,6 +1364,8 @@ class ApexService : MetroService(), ApexBluetoothCallback {
             pump.isInitialized = true
             connectionFinished = true
             doNotReconnect = false
+            reconnectAttempt = 0
+            wakeReconnectLoop()
         } finally {
             status.removeAction(ApexDriverStatus.Action.Initializing)
         }
@@ -1391,27 +1396,75 @@ class ApexService : MetroService(), ApexBluetoothCallback {
         }.start()
     }
 
-    private var isDisconnectLoopRunning = false
+    @Volatile private var isDisconnectLoopRunning = false
+    @Volatile private var reconnectAttempt = 0
+    @Volatile private var reconnectThread: Thread? = null
+    private val reconnectLock = java.util.concurrent.locks.ReentrantLock()
+    private val reconnectSignal = reconnectLock.newCondition()
+
+    internal fun wakeReconnectLoop() {
+        reconnectLock.lock()
+        try {
+            reconnectSignal.signalAll()
+        } finally {
+            reconnectLock.unlock()
+        }
+        reconnectThread?.interrupt()
+    }
+
+    internal fun reconnectBackoffDelayMs(attempt: Int): Long {
+        val schedule = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)
+        return schedule[attempt.coerceIn(0, schedule.lastIndex)]
+    }
+
     private fun spawnLoop() {
-        if (isDisconnectLoopRunning) return
-        isDisconnectLoopRunning = true
-        Thread {
-            while (connectionStatus != ApexBluetooth.Status.CONNECTED && !manualDisconnect) {
-                if (connectionStatus == ApexBluetooth.Status.DISCONNECTED) {
-                    aapsLogger.debug(LTag.PUMPCOMM, "Starting connection loop")
-                    if (!doNotReconnect) startConnection()
+        reconnectLock.lock()
+        try {
+            if (isDisconnectLoopRunning) return
+            isDisconnectLoopRunning = true
+        } finally {
+            reconnectLock.unlock()
+        }
+        reconnectThread = Thread {
+            try {
+                while (connectionStatus != ApexBluetooth.Status.CONNECTED && !manualDisconnect && !Thread.currentThread().isInterrupted) {
+                    val delayMs = if (connectionStatus == ApexBluetooth.Status.DISCONNECTED && !doNotReconnect) {
+                        val currentAttempt = reconnectAttempt
+                        reconnectAttempt = (currentAttempt + 1).coerceAtMost(4)
+                        aapsLogger.debug(LTag.PUMPCOMM, "Starting connection loop (attempt=${currentAttempt + 1})")
+                        startConnection()
+                        reconnectBackoffDelayMs(currentAttempt)
+                    } else {
+                        reconnectBackoffDelayMs(0)
+                    }
+                    if (manualDisconnect || connectionStatus == ApexBluetooth.Status.CONNECTED || Thread.currentThread().isInterrupted) break
+                    reconnectLock.lock()
+                    try {
+                        if (manualDisconnect || connectionStatus == ApexBluetooth.Status.CONNECTED || Thread.currentThread().isInterrupted) break
+                        reconnectSignal.await(delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        break
+                    } finally {
+                        reconnectLock.unlock()
+                    }
                 }
-                SystemClock.sleep(100)
-            }
 
-            if (manualDisconnect) {
-                aapsLogger.debug(LTag.PUMPCOMM, "Manual disconnect detected!")
-                disconnect()
+                if (manualDisconnect && !Thread.currentThread().isInterrupted) {
+                    aapsLogger.debug(LTag.PUMPCOMM, "Manual disconnect detected!")
+                    disconnect()
+                }
+            } finally {
+                aapsLogger.debug(LTag.PUMPCOMM, "Exiting")
+                reconnectLock.lock()
+                try {
+                    isDisconnectLoopRunning = false
+                    reconnectThread = null
+                } finally {
+                    reconnectLock.unlock()
+                }
             }
-
-            aapsLogger.debug(LTag.PUMPCOMM, "Exiting")
-            isDisconnectLoopRunning = false
-        }.start()
+        }.also { it.start() }
     }
 
     override fun onDisconnect() {

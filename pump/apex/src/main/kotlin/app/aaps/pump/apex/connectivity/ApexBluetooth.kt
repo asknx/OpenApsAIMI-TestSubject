@@ -72,6 +72,7 @@ class ApexBluetooth @Inject constructor(
     private val readMutex = Mutex()
     private var lastCommand: PumpCommand? = null
     private var _status: Status = Status.DISCONNECTED
+    @Volatile internal var servicesDiscovered: Boolean = false
 
     val status: Status
         get() = _status
@@ -145,6 +146,7 @@ class ApexBluetooth @Inject constructor(
             aapsLogger.debug(LTag.PUMPBTCOMM, "Connect")
             if (preferences.get(ApexStringKey.SerialNumber).isEmpty()) return
             if (checkBT()) return
+            servicesDiscovered = false
             _status = Status.CONNECTING
             connectionId++
             if (preferences.get(ApexStringKey.BluetoothAddress).isNotEmpty()) return reconnect()
@@ -210,6 +212,7 @@ class ApexBluetooth @Inject constructor(
     private fun setupGatt() {
         // Do not allow multiple GATTs
         if (bluetoothGatt != null) closeGatt()
+        servicesDiscovered = false
         bluetoothGatt = bluetoothDevice!!.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
 
         if (bluetoothGatt == null) {
@@ -265,6 +268,7 @@ class ApexBluetooth @Inject constructor(
     @SuppressLint("MissingPermission")
     private fun closeGatt() {
         aapsLogger.debug(LTag.PUMPBTCOMM, "Closing GATT")
+        servicesDiscovered = false
 
         bluetoothGatt?.disconnect()
         bluetoothGatt?.close()
@@ -275,7 +279,7 @@ class ApexBluetooth @Inject constructor(
     }
 
     @SuppressLint("MissingPermission")
-    private val gattCallback = object : BluetoothGattCallback() {
+    internal val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt?, status: Int, newState: Int) {
             super.onConnectionStateChange(gatt, status, newState)
             when (newState) {
@@ -284,6 +288,7 @@ class ApexBluetooth @Inject constructor(
                 }
                 BluetoothGatt.STATE_DISCONNECTED -> {
                     apexDriverStatus.updateConnectionState(ApexDriverStatus.ConnectionState.Disconnected)
+                    servicesDiscovered = false
                     _status = Status.DISCONNECTED
                     aapsLogger.debug(LTag.PUMPBTCOMM, "Disconnected")
 
@@ -304,6 +309,7 @@ class ApexBluetooth @Inject constructor(
         @Suppress("DEPRECATION")
         override fun onMtuChanged(gatt: BluetoothGatt?, mtu: Int, status: Int) {
             super.onMtuChanged(gatt, mtu, status)
+            if (!servicesDiscovered) return
 
             writeCharacteristic = gatt?.getService(WRITE_SERVICE.uuid)?.getCharacteristic(WRITE_UUID)
             readCharacteristic = gatt?.getService(READ_SERVICE.uuid)?.getCharacteristic(READ_UUID)
@@ -342,6 +348,7 @@ class ApexBluetooth @Inject constructor(
                 return
             }
 
+            servicesDiscovered = true
             _status = Status.CONNECTING
             aapsLogger.debug(LTag.PUMPBTCOMM, "Connecting | Requested services, requesting MTU")
             gatt.requestMtu(512)
