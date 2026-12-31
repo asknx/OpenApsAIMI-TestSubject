@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -88,7 +89,8 @@ fun OverviewScreenStacked(
 
     var statusExpanded by rememberSaveable { mutableStateOf(false) }
     val graphConfig by graphViewModel.graphConfigFlow.collectAsStateWithLifecycle()
-    val hasExtraGraphs = graphConfig.secondaryGraphs.isNotEmpty()
+    val companion = LocalOverviewCompanion.current
+    val hasExtraGraphs = graphConfig.secondaryGraphs.isNotEmpty() || companion != null
 
     Column(
         modifier = modifier
@@ -166,7 +168,8 @@ fun OverviewScreenStacked(
             onExpandedChange = { statusExpanded = it }
         )
 
-        aimiOverview?.invoke()
+        (companion?.card ?: aimiOverview)?.invoke()
+        companion?.panel?.invoke()
 
         if (config.AAPSCLIENT) {
             val nsClientStatus by graphViewModel.nsClientStatusFlow.collectAsStateWithLifecycle()
@@ -183,7 +186,16 @@ fun OverviewScreenStacked(
 
         GraphsSection(
             graphViewModel = graphViewModel, isSimpleMode = isSimpleMode, iobText = iobUiState.text, cobText = cobUiState.text,
+            compact = companion?.panel != null,
             overlaidBarsHeight = overlaidBarsHeight
         )
     }
 }
+
+class OverviewCompanion(
+    val open: () -> Unit,
+    val card: @Composable () -> Unit,
+    val panel: (@Composable () -> Unit)?
+)
+
+val LocalOverviewCompanion = staticCompositionLocalOf<OverviewCompanion?> { null }

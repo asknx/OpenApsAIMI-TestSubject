@@ -1,4 +1,4 @@
-﻿package app.aaps.plugins.aps.openAPSAIMI.physio
+package app.aaps.plugins.aps.openAPSAIMI.physio
 
 import app.aaps.core.keys.StringNonKey
 import android.content.Context
@@ -70,6 +70,30 @@ class AIMIPhysioDataRepositoryMTR @Inject constructor(
         }
     }
     
+    /** Existing permission only. Return wake dates, never sessions, stages or notes. */
+    suspend fun recordedWakeDays(start: Instant, now: Instant, zone: ZoneId): Set<java.time.LocalDate>? {
+        if (!preferences.get(BooleanKey.AimiPhysioAssistantEnable) ||
+            !preferences.get(BooleanKey.AimiPhysioSleepDataEnable)) return null
+        val client = healthConnectClient ?: return null
+        return kotlinx.coroutines.withTimeoutOrNull(API_TIMEOUT_MS) {
+            val days = mutableSetOf<java.time.LocalDate>()
+            var token: String? = null
+            do {
+                val page = client.readRecords(
+                    ReadRecordsRequest(
+                        recordType = SleepSessionRecord::class,
+                        timeRangeFilter = TimeRangeFilter.between(start.minusSeconds(86400), now),
+                        pageToken = token
+                    )
+                )
+                page.records.filter { it.endTime in start..now && it.endTime > it.startTime }
+                    .mapTo(days) { it.endTime.atZone(zone).toLocalDate() }
+                token = page.pageToken
+            } while (token != null)
+            days
+        }
+    }
+
     // Cache storage
     private data class CachedData<T>(
         val data: T?,

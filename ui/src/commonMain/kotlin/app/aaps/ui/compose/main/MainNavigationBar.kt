@@ -30,6 +30,7 @@ import app.aaps.core.ui.compose.AapsTheme
 import app.aaps.core.ui.compose.LocalClientRole
 import app.aaps.core.ui.compose.icons.IcAutomation
 import app.aaps.core.ui.compose.icons.Pump
+import app.aaps.ui.compose.overview.LocalOverviewCompanion
 import app.aaps.core.ui.compose.navigation.NavigationRequest
 import app.aaps.core.ui.compose.stringResource
 import app.aaps.ui.UiStrings
@@ -141,6 +142,20 @@ fun MainNavigationBar(
                     }
                 },
                 label = { Text(text = stringResource(CoreUiStrings.scenes), textAlign = TextAlign.Center) },
+                colors = navColors
+            )
+        }
+
+        // Leave the full bar to setup, permissions and loop actions when they are needed.
+        val companion = LocalOverviewCompanion.current
+        if (companion != null && pumpSetupPlugin == null && bgSetupPlugin == null &&
+            objectivesSetupPlugin == null && !loopActionAvailable && !permissionsMissing && automationTotal == 0
+        ) {
+            NavigationBarItem(
+                selected = false,
+                onClick = companion.open,
+                icon = { Text("✧", style = MaterialTheme.typography.titleLarge) },
+                label = { Text("Глюцифер") },
                 colors = navColors
             )
         }

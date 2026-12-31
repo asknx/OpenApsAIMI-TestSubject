@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -229,7 +230,8 @@ fun GraphsSection(
     iobText: String? = null,
     cobText: String? = null,
     /** Height of the bars drawn over the end of this section (the overview's preview mode), added to the space at its end. */
-    overlaidBarsHeight: Dp = 0.dp
+    overlaidBarsHeight: Dp = 0.dp,
+    compact: Boolean = false
 ) {
     val dateUtil = LocalDateUtil.current
     val savedGraphConfig by graphViewModel.graphConfigFlow.collectAsStateWithLifecycle()
@@ -354,7 +356,7 @@ fun GraphsSection(
     // without writing to state during composition. Unattached states are no-ops for
     // .zoom()/.scroll(), but we skip them to avoid redundant calls.
     val activeCount by rememberUpdatedState(
-        graphConfig.secondaryGraphs.size.coerceAtMost(GraphConfig.MAX_SECONDARY_GRAPHS)
+        if (compact) 0 else graphConfig.secondaryGraphs.size.coerceAtMost(GraphConfig.MAX_SECONDARY_GRAPHS)
     )
 
     // All secondary scroll/zoom states in arrays for indexed access (keyed to rebuild if state identity changes)
@@ -376,7 +378,7 @@ fun GraphsSection(
         iobScrollState, iobZoomState,
         sec0scroll, sec0zoom, sec1scroll, sec1zoom,
         sec2scroll, sec2zoom, sec3scroll, sec3zoom,
-        sec4scroll, sec4zoom
+        sec4scroll, sec4zoom, compact
     ) {
         // Do not report a user interaction from here: the scroll/zoom values also change without the user
         // (viewport reset on a new BG, the prediction nudge, Vico's initial scroll to the end). Real gestures
@@ -653,6 +655,13 @@ fun GraphsSection(
         var editingIobOverlays by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
+                // The BG description uses the visible IOB viewport. Keep it measured and synced.
+                .then(
+                    if (compact) Modifier.clipToBounds().clearAndSetSemantics { }.layout { measurable, constraints ->
+                        val graph = measurable.measure(constraints)
+                        layout(graph.width, 0) { graph.place(0, -graph.height) }
+                    } else Modifier
+                )
                 .pullUp(IOB_GRAPH_PULL_UP)
                 .graphInspectTouch(inspect)
                 .scrollsBgGraph(bgScrollForwarder, inspect, graphViewModel::onGraphInteraction)
@@ -679,6 +688,10 @@ fun GraphsSection(
                     .align(Alignment.BottomEnd)
                     .padding(end = 4.dp, bottom = GRAPH_NAME_BOTTOM_PADDING)
             )
+        }
+        if (compact) {
+            Spacer(Modifier.height(84.dp + overlaidBarsHeight))
+            return@Column
         }
         if (editingIobOverlays) {
             GraphSeriesBottomSheet(

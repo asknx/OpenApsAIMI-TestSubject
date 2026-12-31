@@ -37,6 +37,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
 import app.aaps.appshell.AapsAppRoot
 import app.aaps.appshell.navigation.AppRoute
 import app.aaps.appshell.navigation.ElementNavigator
@@ -513,10 +514,19 @@ class ComposeMainActivity : MetroAppCompatActivity() {
 
         val state by mainViewModel.uiState.collectAsStateWithLifecycle()
 
+        LaunchedEffect(config.APS) { if (config.APS) Rewards.open(applicationContext) }
+        val mascotEvents = rememberMascotEvents(config.APS, bolusProgressData.state, remember(persistenceLayer) {
+            gluciferReactions(persistenceLayer, notificationManager.notifications, getSystemService(android.app.NotificationManager::class.java))
+        })
         NavHost(
             navController = navController,
             startDestination = AppRoute.Main.route
         ) {
+            if (config.APS) {
+                composable(GLUCIFER_ROUTE) {
+                    GluciferGallery(remember(persistenceLayer) { journalFlow(persistenceLayer, preferences) }, mascotEvents) { navController.popBackStack() }
+                }
+            }
             appNavGraph(
                 navController = navController,
                 insulinManagementViewModel = insulinManagementViewModel,
@@ -565,73 +575,80 @@ class ComposeMainActivity : MetroAppCompatActivity() {
                 },
                 onRequestPermission = { group -> permissionsViewModel.requestPermission(group) },
                 overview = {
-                    OverviewScreen(
-                        mainViewModel = mainViewModel,
-                        manageViewModel = manageViewModel,
-                        maintenanceViewModel = maintenanceViewModel,
-                        statusViewModel = statusViewModel,
-                        treatmentViewModel = treatmentViewModel,
-                        scenesViewModel = scenesViewModel,
-                        loopActionViewModel = loopActionViewModel,
-                        searchViewModel = searchViewModel,
-                        permissionsViewModel = permissionsViewModel,
-                        graphViewModel = graphViewModel,
-                        chipsViewModel = chipsViewModel,
-                        activePlugin = activePlugin,
-                        config = config,
-                        objectives = objectives,
-                        bgQualityCheck = bgQualityCheck,
-                        notificationManager = notificationManager,
-                        uiInteraction = uiInteraction,
-                        builtInSearchables = builtInSearchables,
-                        bolusProgressData = bolusProgressData,
-                        clientControlActionDispatcher = clientControlActionDispatcher,
-                        commandQueue = commandQueue,
-                        pumpCommunicationStatus = pumpCommunicationStatus,
-                        appName = stringResource(R.string.app_name),
-                        authorizationFailedMessage = stringResource(R.string.authorizationfailed),
-                        onNavigate = { request -> handleNavigationRequest(request, navController) },
-                        onSearchResultClick = { entry -> handleSearchResultClick(entry, navController) },
-                        onNotificationActionClick = { notification -> handleNotificationAction(notification.id, navController) },
-                        onQuickLaunchActionClick = { action -> handleQuickLaunchAction(action, navController) },
-                        onImportSettingsNavigate = { source -> navController.navigate(AppRoute.ImportSettings.createRoute(source.name)) },
-                        onDirectoryClick = {
-                            try {
-                                accessTree?.launch(null)
-                            } catch (_: Exception) {
-                                maintenanceViewModel.emitError("Unable to launch activity. This is an Android issue")
-                            }
-                        },
-                        onLaunchBrowser = { url ->
-                            try {
-                                val customTabsIntent = CustomTabsIntent.Builder()
-                                    .setShowTitle(true)
-                                    .build()
-                                customTabsIntent.launchUrl(this@ComposeMainActivity, url.toUri())
-                            } catch (_: Exception) {
-                                maintenanceViewModel.emitError("Unable to open browser")
-                            }
-                        },
-                        onBringToForeground = {
-                            val intent = Intent(this@ComposeMainActivity, ComposeMainActivity::class.java)
-                                .addFlags(
-                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                                        or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                                        or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                                        or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                    GluciferOverview(
+                        enabled = config.APS,
+                        reactions = mascotEvents,
+                        onOpen = { navController.navigate(GLUCIFER_ROUTE) { launchSingleTop = true } },
+                        onNavigate = { handleNavigationRequest(it, navController) }
+                    ) {
+                        OverviewScreen(
+                            mainViewModel = mainViewModel,
+                            manageViewModel = manageViewModel,
+                            maintenanceViewModel = maintenanceViewModel,
+                            statusViewModel = statusViewModel,
+                            treatmentViewModel = treatmentViewModel,
+                            scenesViewModel = scenesViewModel,
+                            loopActionViewModel = loopActionViewModel,
+                            searchViewModel = searchViewModel,
+                            permissionsViewModel = permissionsViewModel,
+                            graphViewModel = graphViewModel,
+                            chipsViewModel = chipsViewModel,
+                            activePlugin = activePlugin,
+                            config = config,
+                            objectives = objectives,
+                            bgQualityCheck = bgQualityCheck,
+                            notificationManager = notificationManager,
+                            uiInteraction = uiInteraction,
+                            builtInSearchables = builtInSearchables,
+                            bolusProgressData = bolusProgressData,
+                            clientControlActionDispatcher = clientControlActionDispatcher,
+                            commandQueue = commandQueue,
+                            pumpCommunicationStatus = pumpCommunicationStatus,
+                            appName = stringResource(R.string.app_name),
+                            authorizationFailedMessage = stringResource(R.string.authorizationfailed),
+                            onNavigate = { request -> handleNavigationRequest(request, navController) },
+                            onSearchResultClick = { entry -> handleSearchResultClick(entry, navController) },
+                            onNotificationActionClick = { notification -> handleNotificationAction(notification.id, navController) },
+                            onQuickLaunchActionClick = { action -> handleQuickLaunchAction(action, navController) },
+                            onImportSettingsNavigate = { source -> navController.navigate(AppRoute.ImportSettings.createRoute(source.name)) },
+                            onDirectoryClick = {
+                                try {
+                                    accessTree?.launch(null)
+                                } catch (_: Exception) {
+                                    maintenanceViewModel.emitError("Unable to launch activity. This is an Android issue")
+                                }
+                            },
+                            onLaunchBrowser = { url ->
+                                try {
+                                    val customTabsIntent = CustomTabsIntent.Builder()
+                                        .setShowTitle(true)
+                                        .build()
+                                    customTabsIntent.launchUrl(this@ComposeMainActivity, url.toUri())
+                                } catch (_: Exception) {
+                                    maintenanceViewModel.emitError("Unable to open browser")
+                                }
+                            },
+                            onBringToForeground = {
+                                val intent = Intent(this@ComposeMainActivity, ComposeMainActivity::class.java)
+                                    .addFlags(
+                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                                            or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                            or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                            or Intent.FLAG_ACTIVITY_NO_ANIMATION
+                                    )
+                                startActivity(intent)
+                            },
+                            onRecreateActivity = { recreate() },
+                            onAuthorizationFailed = { finish() },
+                            autoShowNotificationSheet = _autoShowNotifications.value,
+                            onAutoShowConsumed = { _autoShowNotifications.value = false },
+                            aimiOverview = {
+                                app.aaps.plugins.aps.openAPSAIMI.ui.AimiOverviewCard(
+                                    onNavigate = { handleNavigationRequest(it, navController) }
                                 )
-                            startActivity(intent)
-                        },
-                        onRecreateActivity = { recreate() },
-                        onAuthorizationFailed = { finish() },
-                        autoShowNotificationSheet = _autoShowNotifications.value,
-                        onAutoShowConsumed = { _autoShowNotifications.value = false },
-                        aimiOverview = {
-                            app.aaps.plugins.aps.openAPSAIMI.ui.AimiOverviewCard(
-                                onNavigate = { handleNavigationRequest(it, navController) }
-                            )
-                        }
-                    )
+                            }
+                        )
+                    }
                 },
             )
         }

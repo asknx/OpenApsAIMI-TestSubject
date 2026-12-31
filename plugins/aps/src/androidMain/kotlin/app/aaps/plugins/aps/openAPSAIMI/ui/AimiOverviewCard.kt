@@ -56,7 +56,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun AimiOverviewCard(
     onNavigate: (NavigationRequest) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    companionButton: (@Composable () -> Unit)? = null
 ) {
     var auditorStatus by remember { mutableStateOf(AuditorStatusTracker.getStatus().first) }
     var physioSnapshot by remember {
@@ -152,6 +153,12 @@ fun AimiOverviewCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+
+                if (companionButton != null) {
+                    androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        companionButton()
                     }
                 }
 
